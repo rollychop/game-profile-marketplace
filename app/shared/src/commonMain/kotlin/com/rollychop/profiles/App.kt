@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -93,13 +94,13 @@ fun App(g: AppGraph) = Theme {
                                 is Route.SignIn -> SignInScreen(g, route.next)
                                 is Route.EventPage -> EventScreen(g, route.id)
                                 is Route.Page -> PageScreen(g, route.name)
-                                is Route.TabPage -> when (route.tab) {
+                                is Route.TabPage -> Box(Modifier.fillMaxSize().background(Ink.bg).navigationBarsPadding()) { when (route.tab) {
                                     Tab.Home -> Unit
-                                    Tab.Browse -> Column { TopBar("Browse", g::back); Box(Modifier.consumeWindowInsets(WindowInsets.statusBars)) { BrowseScreen(g, nav) } }
-                                    Tab.Events -> EventsScreen(g, nav, g::back)
-                                    Tab.Saved -> SavedScreen(g, nav, g::back)
-                                    Tab.Orders -> OrdersScreen(g, nav, g::back)
-                                }
+                                    Tab.Browse -> Column { TopBar("Browse", g::back); Box(Modifier.consumeWindowInsets(WindowInsets.statusBars)) { BrowseScreen(g, 0.dp) } }
+                                    Tab.Events -> EventsScreen(g, 0.dp, g::back)
+                                    Tab.Saved -> SavedScreen(g, 0.dp, g::back)
+                                    Tab.Orders -> OrdersScreen(g, 0.dp, g::back)
+                                } }
                                 Route.Inbox -> InboxScreen(g)
                                 Route.Settings -> SettingsScreen(g)
                             }

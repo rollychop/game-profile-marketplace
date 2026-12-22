@@ -20,3 +20,4 @@ Updated 2026-12-22. Backend, CMS and app are built and tested. Screens are check
 
 ## Settings for testers
 The test build has switches for offline, server-drawn profile pages and three looks.
+- App pages: start a page's `Load` with `g.primed(key)` so it is full height on the first frame, or it loses its scroll place on return. Full pages use `navigationBarsPadding()` on the outer column, for phones with three navigation buttons.

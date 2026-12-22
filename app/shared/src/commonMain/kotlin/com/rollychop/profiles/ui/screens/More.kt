@@ -38,7 +38,7 @@ fun SavedScreen(g: AppGraph, bottom: Dp, onBack: (() -> Unit)? = null) {
         if (g.saved.isEmpty()) Empty(Icons.save, "Nothing saved yet", "Tap the ribbon on a profile to keep it here. It works offline too.", "Browse profiles") { g.go(Tab.Browse) }
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Gutter, 4.dp, Gutter, bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(g.saved, { it.card.id }) { s ->
-                Column(Modifier.animateItem(), Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.animateItem(fadeInSpec = null), Arrangement.spacedBy(6.dp)) {
                     if (s.card.forSale && s.card.price < s.savedPrice) Mark("Price dropped by ${rupees(s.savedPrice - s.card.price)}", Icons.check, Ink.checked)
                     RowCard(g, s.card, "saved", was = s.savedPrice)
                 }
@@ -51,7 +51,7 @@ fun SavedScreen(g: AppGraph, bottom: Dp, onBack: (() -> Unit)? = null) {
 fun InboxScreen(g: AppGraph) {
     val l = g.inbox
     LaunchedEffect(Unit) { g.loadInbox().join(); delay(1500); g.markSeen() }
-    Column(Modifier.fillMaxSize().background(Ink.bg)) {
+    Column(Modifier.fillMaxSize().background(Ink.bg).navigationBarsPadding()) {
         TopBar("Notifications", g::back)
         val data = l.data
         when {
@@ -79,7 +79,7 @@ private fun NoteRow(g: AppGraph, n: Note) =
 @Composable
 fun SettingsScreen(g: AppGraph) {
     val overlay = LocalOverlay.current
-    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding().navigationBarsPadding()) {
         TopBar("Settings", g::back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
             Panel {
@@ -98,7 +98,7 @@ fun SettingsScreen(g: AppGraph) {
             }
             g.demo?.let { DemoSwitches(g, it) }
             if (g.platform.apiUrl.isEmpty()) TestServer(g)
-            Spacer(Modifier.navigationBarsPadding().height(12.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

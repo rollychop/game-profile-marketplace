@@ -32,7 +32,7 @@ import kotlinx.coroutines.*
 
 @Composable
 fun CheckoutScreen(g: AppGraph, id: Int) {
-    val load = remember { Load<Detail>() }
+    val load = remember { g.primed<Detail>("listing-$id") }
     var agreed by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<ApiException?>(null) }
@@ -119,7 +119,7 @@ fun PayScreen(g: AppGraph, id: String) {
     var busy by remember { mutableStateOf(false) }
     fun act(block: suspend () -> Unit) { if (busy) return; busy = true; scope.launch { try { block() } catch (e: ApiException) { overlay.say(e.message) } finally { busy = false } } }
 
-    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding().navigationBarsPadding()) {
         TopBar("Payment", g::back)
         if (o == null) { if (load.error != null) Empty(Icons.alert, "Can't load the payment", load.error!!.message) else Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
@@ -162,7 +162,7 @@ fun PayScreen(g: AppGraph, id: String) {
                     }
                 }
             }
-            Spacer(Modifier.navigationBarsPadding().height(12.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

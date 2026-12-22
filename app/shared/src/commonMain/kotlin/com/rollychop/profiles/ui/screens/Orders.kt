@@ -99,7 +99,7 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
     var busy by remember { mutableStateOf(false) }
     fun act(block: suspend () -> Unit) { if (busy) return; busy = true; scope.launch { try { block(); g.loadOrders() } catch (e: ApiException) { overlay.say(e.message) } finally { busy = false } } }
 
-    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding().navigationBarsPadding()) {
         TopBar("Order", g::back)
         if (o == null) { if (load.error != null) Empty(Icons.alert, "Can't load this order", load.error!!.message) else Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
         val look = look(o)
@@ -134,7 +134,7 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
             }
             Timeline(o)
             if (g.config.supportUrl.isNotEmpty()) Btn("Get help", Modifier.fillMaxWidth(), Look.Quiet, Icons.help) { g.platform.open(g.config.supportUrl) }
-            Spacer(Modifier.navigationBarsPadding().height(12.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

@@ -145,3 +145,28 @@ class LooksTest : Screens() {
     @Test fun paper() = looks("Paper")
     @Test fun harbour() = looks("Harbour")
 }
+
+class PlaceTest : Screens() {
+    /** Reading a profile, going to sign in and coming back must not lose the place. */
+    @Test fun comesBackToTheSameSpot() {
+        for (served in listOf(false, true)) {
+            val s = Stage(360, 720, 1f)
+            s.play(1200)
+            if (served) s.ui { s.api.layouts = true }
+            val card = runBlocking { s.api.listings(Filters(game = "squad", sort = "price_desc"), 0, 5).items.first { it.status == "available" } }
+            s.ui { s.g.refreshAll() }; s.play(400)
+            s.ui { s.g.open(Route.Listing(card.id, "browse")) }; s.play(1600)
+            val top = pixels(s.play(400))
+            s.drag(180, 560, 120); s.play(1500)
+            val before = pixels(s.play(400))
+            s.shot(if (served) "place-served" else "place", 400)
+            s.ui { s.g.open(Route.SignIn()) }; s.play(1200)
+            s.ui { s.g.back() }; s.play(1600)
+            val after = pixels(s.play(400))
+            assertTrue(differ(top, before) > 0.05, "The page did not scroll")
+            assertTrue(differ(before, after) < 0.01, "The page moved (served=$served): ${differ(before, after)}")
+        }
+    }
+    private fun pixels(i: org.jetbrains.skia.Image) = org.jetbrains.skia.Bitmap.makeFromImage(i).readPixels()!!
+    private fun differ(a: ByteArray, b: ByteArray) = a.indices.count { kotlin.math.abs(a[it] - b[it]) > 8 }.toDouble() / a.size
+}

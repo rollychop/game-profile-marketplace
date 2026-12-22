@@ -32,12 +32,13 @@ import kotlinx.coroutines.*
 
 @Composable
 fun ListingScreen(g: AppGraph, r: Route.Listing) {
-    val load = remember(r.id) { Load<Detail>() }
+    val load = remember(r.id) { g.primed<Detail>("listing-${r.id}") }
     fun refresh() = g.loadListing(load, r.id)
     // The server may draw this page. Its last version is used at once, and the native page steps in if nothing comes.
     val served = "listing" in g.config.screens
     var tree by remember(r.id) { mutableStateOf(if (served) g.savedScreen("listing", r.id)?.root else null) }
-    var waiting by remember(r.id) { mutableStateOf(served && tree == null) }
+    // Kept while another page is on top. Waiting again would shorten this page and lose the reader's place.
+    var waiting by rememberSaveable(r.id) { mutableStateOf(served && tree == null) }
     LaunchedEffect(r.id, g.refreshed) {
         refresh()
         if (served) { val fresh = withTimeoutOrNull(4000) { Result.success(g.screen("listing", r.id)) }; if (fresh != null) tree = fresh.getOrNull()?.root; waiting = false }
@@ -56,7 +57,8 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) }
         val side = Modifier.padding(horizontal = Gutter)
         val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = (if (roomy) 200.dp else 110.dp) + inset), verticalArrangement = Arrangement.spacedBy(room(16))) {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = (if (roomy) 200.dp else 110.dp) + inset), verticalArrangement = Arrangement.spacedBy(room(16))) {
             val root = tree
             val stale = load.error?.takeIf { d != null }
             if (root != null && d != null) {
@@ -84,9 +86,10 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
                 return@LazyColumn
             }
             item { Gallery(g, r, card, pages, pager) { zoom = it } }
-            if (stale != null) item { StaleNote("Offline. Saved ${ago(load.at)}.", side) { refresh() } }
             item {
                 Column(side, Arrangement.spacedBy(room(8))) {
+                    // Not an item of its own: it arrives late, and would push the reader one part further down.
+                    if (stale != null) StaleNote("Offline. Saved ${ago(load.at)}.", Modifier.padding(bottom = room(8))) { refresh() }
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text("${card.code}  ${card.gameName}", type.label, Ink.muted); if (!roomy) Status(card) }
                     if (roomy) Status(card)
                     Title(card.title)
@@ -106,8 +109,23 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
                 item { Similar(g, d, r.id) }
             }
         }
+        PinnedBar(g, card.title, list)
         BuyBar(g, card, Modifier.align(Alignment.BottomCenter))
         AnimatedVisibility(zoom >= 0, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) { if (pages.isNotEmpty()) Zoom(g, pages, zoom.coerceIn(0, pages.lastIndex)) { zoom = -1 } }
+    }
+}
+
+/** Once the picture has scrolled away, this keeps the way back in reach and the text out from under the clock. */
+@Composable
+private fun PinnedBar(g: AppGraph, title: String, list: LazyListState) {
+    val gone = with(LocalDensity.current) { 140.dp.toPx() }
+    val shown by remember(list, gone) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > gone } }
+    AnimatedVisibility(shown, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) {
+        // The empty pointerInput keeps taps from reaching what has scrolled underneath.
+        Row(Modifier.fillMaxWidth().pointerInput(Unit) {}.background(Ink.bg).drawBehind { drawRect(Ink.line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }.statusBarsPadding().heightIn(min = 56.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            IconBtn(Icons.back, "Back", onClick = g::back)
+            Text(title, type.strong, modifier = Modifier.weight(1f).padding(end = 10.dp), lines = 1)
+        }
     }
 }
 
@@ -215,7 +233,7 @@ private fun BuyBar(g: AppGraph, c: Card, modifier: Modifier) {
             else -> Btn("Buy", m) { g.open(if (g.user == null) Route.SignIn(Route.Checkout(c.id)) else Route.Checkout(c.id)) }
         }
     }
-    Column(modifier.fillMaxWidth().background(Ink.surface).perforation().navigationBarsPadding().padding(start = Gutter, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth().pointerInput(Unit) {}.background(Ink.surface).perforation().navigationBarsPadding().padding(start = Gutter, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { price(Modifier.weight(1f)); SaveBtn(g, c); if (!roomy) button(Modifier) }
         // Large text: the button gets its own line, so the price is never cut.
         if (roomy) button(Modifier.fillMaxWidth())

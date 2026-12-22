@@ -4,7 +4,9 @@
 - [x] App: browse, showcase, buying, orders, tournaments, offline, server-driven screens
 - [x] First app review: 18 fixes
 - [x] Second backend and CMS review, fixed and tested in a browser; dummy titles match their ranks
-- [ ] Second app review, then fixes
-- [ ] Run on a real phone or emulator
+- [x] Second app review and its fixes, reviewed again
+- [x] Emulator round 1: 7 bugs, fixed (scroll place, status and navigation bars, first list, tabs, focus)
+- [ ] Emulator round 2, on version 0.3.0
+- [ ] Run on a real phone
 - [ ] Legal: publisher permission per game, tournaments, payments, terms, privacy
 - [ ] Later: name and brand, iOS build on a Mac, real gateway, Firebase file, ads, iOS Keychain

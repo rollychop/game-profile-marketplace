@@ -71,7 +71,7 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
                             data != null -> {
                                 if (b.error != null) item("stale") { StaleNote(if (g.browseLocal) "Offline. Showing profiles saved on this phone." else "Offline. Saved ${ago(b.at)}.") { g.reloadBrowse() } }
                                 item("count") { Text("${data.total} ${if (data.total == 1) "profile" else "profiles"}", type.small, Ink.muted) }
-                                items(data.items, { it.id }) { RowCard(g, it, "browse", Modifier.animateItem()) }
+                                items(data.items, { it.id }) { RowCard(g, it, "browse", Modifier.animateItem(fadeInSpec = null)) }
                                 if (data.nextOffset != null) item("more") { if (g.moreError) Btn("Could not load more. Try again", Modifier.fillMaxWidth(), Look.Plain) { g.loadMore() } else Bone(Modifier.fillMaxWidth().height(156.dp)) }
                             }
                             b.error != null -> item { Empty(Icons.alert, "Can't load profiles", b.error!!.message, "Try again") { g.reloadBrowse() } }
@@ -101,7 +101,7 @@ private fun GameTabs(g: AppGraph) {
     val games = listOf<Pair<String?, String>>(null to "All") + g.config.games.map { it.id to it.name }
     val at = games.indexOfFirst { it.first == g.filters.game }.coerceAtLeast(0)
     // More games than fit: the row scrolls instead of cutting names.
-    if (games.size > 3 || roomy) {
+    if (games.size > 3 || roomy || games.sumOf { it.second.length } * LocalDensity.current.fontScale > 30) {
         LazyRow(contentPadding = PaddingValues(horizontal = Gutter)) {
             itemsIndexed(games) { i, (id, name) ->
                 Box(Modifier.heightIn(min = 48.dp).tap(role = Role.Tab) { g.setFilters(g.filters.copy(game = id, ranks = emptySet(), fields = emptyMap())) }.semantics { selected = i == at }.drawBehind { if (i == at) drawRect(Ink.accent, Offset(0f, size.height - 3.dp.toPx()), Size(size.width, 3.dp.toPx())) }.padding(horizontal = 14.dp), Alignment.Center) { Text(name, type.strong, if (i == at) Ink.text else Ink.muted, lines = 1) }
@@ -109,14 +109,17 @@ private fun GameTabs(g: AppGraph) {
         }
         return
     }
-    val x by animateFloatAsState(at.toFloat(), spring(0.8f, 500f))
+    // Longer names get more room, so two long ones never touch.
+    val parts = games.map { it.second.length + 5f }
+    val sum = parts.sum()
+    val x by animateFloatAsState(parts.take(at).sum() / sum, spring(0.8f, 500f))
+    val wide by animateFloatAsState(parts[at] / sum, spring(0.8f, 500f))
     Row(Modifier.padding(horizontal = Gutter).fillMaxWidth().drawBehind {
-        val w = size.width / games.size
         drawRect(Ink.line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
-        drawRect(Ink.accent, Offset(w * x, size.height - 3.dp.toPx()), Size(w, 3.dp.toPx()))
+        drawRect(Ink.accent, Offset(size.width * x, size.height - 3.dp.toPx()), Size(size.width * wide, 3.dp.toPx()))
     }) {
         games.forEachIndexed { i, (id, name) ->
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).tap(role = Role.Tab) { g.setFilters(g.filters.copy(game = id, ranks = emptySet(), fields = emptyMap())) }.semantics { selected = i == at }, Alignment.Center) { Text(name, type.strong, if (i == at) Ink.text else Ink.muted, lines = 1) }
+            Box(Modifier.weight(parts[i]).heightIn(min = 48.dp).tap(role = Role.Tab) { g.setFilters(g.filters.copy(game = id, ranks = emptySet(), fields = emptyMap())) }.semantics { selected = i == at }, Alignment.Center) { Text(name, type.strong, if (i == at) Ink.text else Ink.muted, lines = 1) }
         }
     }
 }

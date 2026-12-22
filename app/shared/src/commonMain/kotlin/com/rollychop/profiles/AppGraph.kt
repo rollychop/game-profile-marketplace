@@ -160,6 +160,8 @@ class AppGraph(
         if (key != null && into.data == null) cache.get<T>(key)?.let { into.data = it.value; into.at = it.at }
         return run(into, private, block, gone = { if (key != null) cache.remove(key) }) { if (key != null) cache.put(key, strip(it)) }
     }
+    /** Starts with the saved answer already in place, so a page you come back to is full height on its first frame and keeps its scroll position. */
+    inline fun <reified T : Any> primed(key: String) = Load<T>().apply { cache.get<T>(key)?.let { data = it.value; at = it.at } }
     fun <T : Any> run(into: Load<T>, private: Boolean, block: suspend () -> T, gone: () -> Unit = {}, done: (T) -> Unit): Job {
         val turn = ++into.turn
         val s = session

@@ -28,6 +28,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -126,15 +129,17 @@ val roomy: Boolean @Composable get() = androidx.compose.ui.platform.LocalDensity
 @Composable
 fun Field(
     value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, hint: String = "", error: String? = null, big: Boolean = false, lines: Int = 1,
-    options: KeyboardOptions = KeyboardOptions.Default, onDone: (() -> Unit)? = null, leading: ImageVector? = null, trailing: (@Composable () -> Unit)? = null, showLabel: Boolean = true,
+    options: KeyboardOptions = KeyboardOptions.Default, onDone: (() -> Unit)? = null, leading: ImageVector? = null, trailing: (@Composable () -> Unit)? = null, showLabel: Boolean = true, focus: Boolean = false,
 ) {
+    val ask = remember { FocusRequester() }
+    if (focus) LaunchedEffect(Unit) { ask.requestFocus() }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Column(modifier, Arrangement.spacedBy(6.dp)) {
         if (showLabel) Text(label, type.label, Ink.muted)
         val style = (if (big) type.title else type.body).merge(TextStyle(color = Ink.text))
         BasicTextField(
-            value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = label; if (error != null) error(error) },
+            value, onChange, Modifier.fillMaxWidth().focusRequester(ask).semantics { contentDescription = label; if (error != null) error(error) },
             textStyle = style, singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else lines + 4,
             keyboardOptions = options, keyboardActions = KeyboardActions(onAny = { onDone?.invoke() ?: defaultKeyboardAction(options.imeAction) }), interactionSource = source, cursorBrush = SolidColor(Ink.accent),
             decorationBox = { inner ->

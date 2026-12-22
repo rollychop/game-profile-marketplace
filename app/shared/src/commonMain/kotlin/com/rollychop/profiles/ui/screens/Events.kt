@@ -53,7 +53,7 @@ fun EventsScreen(g: AppGraph, bottom: Dp, onBack: (() -> Unit)? = null) {
                     data.isEmpty() -> item { Empty(Icons.cup, "No tournaments yet", "New ones show up here. Joining is always free.") }
                     else -> {
                         if (l.error != null) item("s-stale") { StaleNote("Offline. Saved ${ago(l.at)}.") { g.loadEvents() } }
-                        items(data, { it.id }) { EventCard(g, it, Modifier.animateItem()) }
+                        items(data, { it.id }) { EventCard(g, it, Modifier.animateItem(fadeInSpec = null)) }
                     }
                 }
             }

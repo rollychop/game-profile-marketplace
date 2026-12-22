@@ -45,16 +45,16 @@ fun SignInScreen(g: AppGraph, next: Route?) {
     fun send() = run { val s = g.api.requestCode(who); sentTo = s.identifier; hint = s.devCode; code = ""; resendAt = now() + s.resendIn * 1000L }
     fun verify() = run { g.signedIn(g.api.verify(sentTo!!, code)); if (next != null) g.replace(next) else g.back() }
 
-    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(Ink.bg).imePadding().navigationBarsPadding()) {
         TopBar("Sign in", onBack = { if (sentTo != null) { sentTo = null; error = null } else g.back() })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Gutter), Arrangement.spacedBy(16.dp)) {
             if (sentTo == null) {
                 Text("Your order and login details reach only you. We send a one-time code, so there is no password to remember.", color = Ink.muted)
-                Field(who, { who = it; error = null }, "Email or mobile number", hint = "98765 43210", error = error, options = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Go), onDone = ::send)
+                Field(who, { who = it; error = null }, "Email or mobile number", focus = true, hint = "98765 43210", error = error, options = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Go), onDone = ::send)
                 Btn("Send code", Modifier.fillMaxWidth(), enabled = who.isNotBlank(), busy = busy, onClick = ::send)
             } else {
                 Text("Enter the 6-digit code we sent to $sentTo.", color = Ink.muted)
-                Field(code, { v -> code = v.filter(Char::isDigit).take(6); error = null; if (code.length == 6) verify() }, "Code", big = true, error = error, options = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done))
+                Field(code, { v -> code = v.filter(Char::isDigit).take(6); error = null; if (code.length == 6) verify() }, "Code", focus = true, big = true, error = error, options = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done))
                 hint?.let { Text("Test build: the code is $it", type.small, Ink.pending) }
                 Btn("Continue", Modifier.fillMaxWidth(), enabled = code.length == 6, busy = busy, onClick = ::verify)
                 val left = ((resendAt - time) / 1000).toInt()

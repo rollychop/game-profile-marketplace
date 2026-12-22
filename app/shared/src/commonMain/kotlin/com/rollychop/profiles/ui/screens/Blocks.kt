@@ -91,11 +91,11 @@ fun PageScreen(g: AppGraph, name: String) {
     var tries by remember { mutableStateOf(0) }
     var done by remember(name) { mutableStateOf(false) }
     LaunchedEffect(name, tries, g.refreshed) { done = false; page = g.screen(name); done = true }
-    Column(Modifier.fillMaxSize().background(Ink.bg)) {
+    Column(Modifier.fillMaxSize().background(Ink.bg).navigationBarsPadding()) {
         TopBar(page?.title.orEmpty(), g::back)
         val p = page
         when {
-            p != null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) { item { Block(g, p.root) } }
+            p != null -> LazyColumn(Modifier.fillMaxSize()) { item { Block(g, p.root) } }
             done && g.offline -> Empty(Icons.alert, "You are offline", "This page is not saved on your phone yet.", "Try again") { tries++ }
             done -> Empty(Icons.help, "This page is gone", "It may have been moved or switched off.", "Go back", onAction = g::back)
             else -> Bone(Modifier.padding(Gutter).fillMaxWidth().height(220.dp))
