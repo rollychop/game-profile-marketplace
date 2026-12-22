@@ -51,8 +51,13 @@ export class Orders {
     if (o.user_id !== userId) throw notFound('Order');
     return o;
   }
-  private payment(orderId: string) {
-    return this.db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC, rowid DESC').get(orderId) as Payment;
+  private findPayment(orderId: string) {
+    return this.db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC, rowid DESC').get(orderId) as Payment | undefined;
+  }
+  private payment(orderId: string): Payment {
+    const p = this.findPayment(orderId);
+    if (!p) throw new ApiError(409, 'no_payment', 'No payment was ever started for this order.');
+    return p;
   }
   private forSale(o: Order) { return this.listings.cardById(o.listing_id).forSale; }
 
@@ -63,6 +68,9 @@ export class Orders {
     this.db.transaction(() => { for (const o of open) { this.move(o, 'cancelled', 'system', reason); this.tell(o, 'order_cancelled', { reason }); } })();
     return open.length;
   }
+
+  /** What approving a payment on this order would do: true sells the profile, false sends the money back. */
+  private canSell(o: Order) { return this.listingFree(o) && (!!o.holds || this.forSale(o)); }
 
   private listingFree(o: Order) {
     const l = this.db.prepare('SELECT status FROM listings WHERE id = ?').get(o.listing_id) as { status: string };
@@ -126,7 +134,8 @@ export class Orders {
       this.db.prepare('INSERT INTO payments (id,order_id,provider,ref,amount,status,action,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(randomUUID(), id, provider.id, ref, amount, 'created', JSON.stringify(action), now, now);
     } catch (e) {
-      this.db.transaction(() => this.move(this.byId(id), 'cancelled', 'system', 'The payment could not be started. You were not charged.'))();
+      // The buyer, or the end of selling, may have cancelled it while the gateway was answering.
+      this.db.transaction(() => { const o = this.byId(id); if (o.status === 'reserved') this.move(o, 'cancelled', 'system', 'The payment could not be started. You were not charged.'); })();
       throw new ApiError(502, 'gateway_down', 'The payment could not be started. You were not charged.', { cause: String(e) });
     }
     return this.view(this.byId(id));
@@ -179,7 +188,7 @@ export class Orders {
       // The phone may send the same UTR again after a lost reply. That must never count as a second try.
       if (this.db.prepare('SELECT 1 FROM payments WHERE order_id = ? AND utr = ?').get(o.id, utr)) return this.view(o);
       if (o.status !== 'reserved' && !this.lateUtrOk(o)) throw new ApiError(409, 'too_late', 'This order can no longer take a UTR. Please contact support.');
-      const free = this.listingFree(o) && (!!o.holds || this.forSale(o)) && !this.openOrder(userId, o.id);
+      const free = this.canSell(o) && !this.openOrder(userId, o.id);
       this.move(o, 'submitted', 'buyer', '', { holds: free });
       const now = Date.now();
       try {
@@ -239,12 +248,14 @@ export class Orders {
 
   private view(o: Order) {
     const events = this.db.prepare('SELECT status, note, at FROM order_events WHERE order_id = ? ORDER BY id').all(o.id) as { status: string; note: string; at: number }[];
-    const p = this.payment(o.id) as Payment | undefined;
+    const p = this.findPayment(o.id);
     const manual = this.payments.get(o.provider).kind === 'manual';
     return {
       id: o.id, code: o.code, amount: o.amount, status: o.status, note: o.note, provider: o.provider, createdAt: o.created_at, expiresAt: o.expires_at,
+      // The app counts down from this, because a phone's clock can be wrong.
+      expiresIn: o.expires_at === null ? null : Math.max(0, o.expires_at - Date.now()),
       listing: this.listings.cardById(o.listing_id),
-      canSubmitUtr: manual && (o.status === 'reserved' || this.lateUtrOk(o)),
+      canSubmitUtr: manual && !!p && (o.status === 'reserved' || this.lateUtrOk(o)),
       payment: p && o.status === 'reserved' ? (JSON.parse(p.action) as PaymentAction) : null,
       utrLast4: p?.utr ? p.utr.slice(-4) : null,
       handoverHours: this.settings.get('general').handoverHours,
@@ -259,10 +270,10 @@ export class Orders {
     const rows = this.db.prepare(`SELECT o.*, u.identifier FROM orders o JOIN users u ON u.id = o.user_id ${status ? 'WHERE o.status = ?' : ''} ORDER BY o.updated_at DESC LIMIT 200`)
       .all(...(status ? [status] : [])) as (Order & { identifier: string })[];
     return rows.map((o) => {
-      const p = this.payment(o.id) as Payment | undefined;
+      const p = this.findPayment(o.id);
       const utr = p?.utr ?? null;
       const reused = utr ? (this.db.prepare('SELECT count(*) n FROM payments WHERE utr = ? AND order_id <> ?').get(utr, o.id) as { n: number }).n > 0 : false;
-      return { ...this.view(o), payment: undefined, buyer: o.identifier, received: p?.received ?? null, utr, utrReused: reused, revealedAt: o.revealed_at, listingFree: this.listingFree(o) };
+      return { ...this.view(o), payment: undefined, buyer: o.identifier, received: p?.received ?? null, utr, utrReused: reused, revealedAt: o.revealed_at, canSell: this.canSell(o) };
     });
   }
 

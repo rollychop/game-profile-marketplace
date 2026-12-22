@@ -9,6 +9,7 @@ Updated 2026-12-22. Backend, CMS and app are built and tested. Screens are check
 - Fields, look, tabs, home and server-driven screens come from the backend. `SCREENS.md` lists the blocks.
 - The app shows saved data first and works offline (`PLAN.md`). Joining and reading are queued, a UTR is never lost, buying needs internet.
 - The old app is a feature reference only. Do not reuse its keys.
+- Reviewed twice in the backend and CMS. Limits that keep the app from crashing are in `backend/src/limits.ts`, `catalog.ts` and `screens.ts`.
 
 ## Run
 - Backend: `cd backend && npm i && npm run seed && npm run dev`, CMS at `/admin` (password `admin` in development).

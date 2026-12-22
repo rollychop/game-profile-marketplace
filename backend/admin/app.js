@@ -2,7 +2,7 @@ import { act, api, ask, check, field, h, rupees, select, toast, when } from './l
 import { games, look, screens, tournaments } from './more.js';
 
 const root = document.getElementById('app');
-let meta;
+let meta, turn = 0;
 
 const PAGES = { home: ['Overview', overview], listings: ['Profiles', listings], orders: ['Orders', orders], games: ['Games', games], events: ['Tournaments', tournaments], layout: ['App home', layout], look: ['Look', look], screens: ['Screens', screens], payments: ['Payments', payments], notify: ['Notifications', notify], settings: ['Settings', general] };
 const STATUS = {
@@ -13,12 +13,14 @@ const tag = (text, tone = '') => h('span', { className: `tag ${tone}` }, text);
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
 
 async function render() {
+  const mine = ++turn;
   const [page = 'home', arg] = location.hash.slice(2).split('/');
   try {
     meta ??= await api('GET', '/meta');
     const stats = await api('GET', '/stats');
     const [, view] = PAGES[page] ?? PAGES.home;
     const body = await view(arg, stats, { meta, reload: () => { meta = undefined; return render(); }, go });
+    if (mine !== turn) return; // The person moved on while this page was loading.
     const todo = stats.toReview + stats.toDeliver + stats.disputes + stats.refunds;
     root.replaceChildren(h('div', { className: 'shell' },
       h('nav', {}, h('b', {}, meta.appName),
@@ -27,6 +29,7 @@ async function render() {
       h('main', {}, body)));
     scrollTo(0, 0);
   } catch (e) {
+    if (mine !== turn) return;
     if (e.status === 401) return signIn();
     root.replaceChildren(h('main', {}, h('p', { className: 'err' }, e.message), h('button', { onclick: render }, 'Try again')));
   }
@@ -89,7 +92,7 @@ async function editor(id) {
     specs.replaceChildren(h('div', { className: 'stack' },
       h('div', { className: 'grid' },
         field('Level', h('input', { type: 'number', min: 0, required: true, value: l.level, oninput: set('level') })),
-        field('Rank', select(l.rank, [['', 'Unranked'], ...g.ranks], set('rank'))),
+        field('Rank', select(l.rank, [['', 'Unranked'], ...(l.rank && !g.ranks.includes(l.rank) ? [[l.rank, `${l.rank} (no longer used)`]] : []), ...g.ranks], set('rank'))),
         g.fields.filter((f) => f.kind !== 'list').map((f) => {
           const v = l.attrs[f.key];
           if (f.kind === 'choice') return field(f.label, select(f.options.includes(v) ? v : '', [['', 'Not set'], ...f.options], (e) => (l.attrs[f.key] = e.target.value)));
@@ -212,7 +215,7 @@ async function orders(status = '') {
         h('div', { className: 'grow' }, h('b', {}, `${o.listing.code} · ${o.listing.title}`), h('div', { className: 'muted small' }, `${o.code} · ${o.buyer} · ${when(o.createdAt)} · ${meta.providers.find((p) => p.id === o.provider)?.label ?? o.provider}`)),
         tag(...STATUS[o.status]), h('span', { className: 'price' }, rupees(o.amount))),
       o.utr && h('p', {}, 'UTR ', h('code', {}, o.utr), o.utrReused && h('span', { className: 'err' }, '  This UTR was used on another order.')),
-      o.status === 'submitted' && !o.listingFree && h('p', { className: 'err' }, 'This profile has gone to someone else. Approving starts a refund.'),
+      o.status === 'submitted' && !o.canSell && h('p', { className: 'err' }, 'This profile was sold or is no longer for sale. Approving starts a refund.'),
       o.note && h('p', {}, o.note),
       o.status === 'refund_due' && h('p', {}, h('b', {}, `Send back ${rupees(o.received ?? o.amount)}`)),
       o.revealedAt && h('p', { className: 'muted small' }, `Buyer opened the login ${when(o.revealedAt)}`),
@@ -234,11 +237,12 @@ async function layout() {
   const text = (o, k, label, big) => field(label, h(big ? 'textarea' : 'input', { value: o[k] ?? '', oninput: (e) => (o[k] = e.target.value) }));
   const price = (o, k, label) => field(label, h('input', { type: 'number', min: 0, value: o[k] ?? '', oninput: (e) => { if (e.target.value === '') delete o[k]; else o[k] = Math.round(Number(e.target.value)); } }));
   const gamePick = (o) => field('Game', select(o.game ?? '', games, (e) => { if (e.target.value) o.game = e.target.value; else delete o.game; }));
+  const broken = new Map(); // Sections whose JSON does not parse. Saving waits until they do.
   const linkForm = (o) => {
     const wrap = h('div', { className: 'grid' });
     const draw = () => wrap.replaceChildren(
-      field('Opens', select(o.link.type, [['browse', 'Browse with filters'], ['listing', 'One profile'], ['events', 'Tournaments'], ['page', 'One of our pages'], ['url', 'Web page']], (e) => { o.link = e.target.value === 'listing' ? { type: 'listing', id: 1 } : e.target.value === 'url' ? { type: 'url', url: 'https://' } : e.target.value === 'events' ? { type: 'events' } : e.target.value === 'page' ? { type: 'page', page: 'about' } : { type: 'browse' }; draw(); })),
-      ...(o.link.type === 'browse' ? [gamePick(o.link), price(o.link, 'minPrice', 'From ₹'), price(o.link, 'maxPrice', 'Up to ₹')] : o.link.type === 'listing' ? [price(o.link, 'id', 'Profile number')] : o.link.type === 'page' ? [text(o.link, 'page', 'Page name, from Screens')] : o.link.type === 'events' ? [] : [text(o.link, 'url', 'Address (https)')]));
+      field('Opens', select(o.link.type, [['browse', 'Browse with filters'], ['listing', 'One profile'], ['event', 'One tournament'], ['events', 'All tournaments'], ['page', 'One of our pages'], ['url', 'Web page']], (e) => { o.link = ['listing', 'event'].includes(e.target.value) ? { type: e.target.value, id: 1 } : e.target.value === 'url' ? { type: 'url', url: 'https://' } : e.target.value === 'events' ? { type: 'events' } : e.target.value === 'page' ? { type: 'page', page: 'about' } : { type: 'browse' }; draw(); })),
+      ...(o.link.type === 'browse' ? [gamePick(o.link), price(o.link, 'minPrice', 'From ₹'), price(o.link, 'maxPrice', 'Up to ₹')] : ['listing', 'event'].includes(o.link.type) ? [price(o.link, 'id', o.link.type === 'event' ? 'Tournament number' : 'Profile number')] : o.link.type === 'page' ? [text(o.link, 'page', 'Page name, from Screens')] : o.link.type === 'events' ? [] : [text(o.link, 'url', 'Address (https)')]));
     draw();
     return wrap;
   };
@@ -250,7 +254,7 @@ async function layout() {
     if (s.type === 'notice') f.push(field('Style', select(s.tone, [['info', 'Info'], ['warning', 'Warning']], (e) => (s.tone = e.target.value))));
     if (s.query) f.push(h('div', { className: 'grid' }, gamePick(s.query), field('Order', select(s.query.sort, [['newest', 'Newest'], ['price_asc', 'Cheapest'], ['price_desc', 'Most expensive'], ['level_desc', 'Highest level']], (e) => (s.query.sort = e.target.value))), price(s.query, 'maxPrice', 'Up to ₹'), price(s.query, 'limit', 'How many (1 to 20)')), check('Top picks only', !!s.query.featured, (e) => { if (e.target.checked) s.query.featured = true; else delete s.query.featured; }));
     if (s.type === 'events') f.push(price(s, 'limit', 'How many (1 to 10)'));
-    if (s.type === 'blocks') f.push(field('Blocks (JSON)', h('textarea', { rows: 14, className: 'code', value: JSON.stringify(s.root, null, 2), onchange: (e) => { try { s.root = JSON.parse(e.target.value); e.target.setCustomValidity(''); } catch (x) { toast(`That is not valid JSON: ${x.message}`, true); } } }), 'Same blocks as in Screens.'));
+    if (s.type === 'blocks') f.push(field('Blocks (JSON)', h('textarea', { rows: 14, className: 'code', value: broken.get(s.id) ?? JSON.stringify(s.root, null, 2), onchange: (e) => { try { s.root = JSON.parse(e.target.value); broken.delete(s.id); } catch (x) { broken.set(s.id, e.target.value); toast(`That is not valid JSON: ${x.message}`, true); } } }), 'Same blocks as in Screens.'));
     if (s.chips) f.push(s.chips.map((c, i) => h('div', { className: 'card stack' }, text(c, 'label', `Shortcut ${i + 1}`), linkForm(c), h('button', { type: 'button', onclick: () => { s.chips.splice(i, 1); draw(); } }, 'Remove shortcut'))), h('button', { type: 'button', onclick: () => { s.chips.push({ label: 'New', link: { type: 'browse' } }); draw(); } }, 'Add shortcut'));
     return f;
   };
@@ -262,7 +266,7 @@ async function layout() {
       check('Show', s.enabled, (e) => (s.enabled = e.target.checked)),
       h('button', { type: 'button', disabled: i === 0, ariaLabel: 'Move up', onclick: () => move(-1) }, '↑'), h('button', { type: 'button', disabled: i === list.length - 1, ariaLabel: 'Move down', onclick: () => move(1) }, '↓'),
       s.type !== 'game_switch' && s.type !== 'ad_slot' && h('button', { type: 'button', onclick: () => { if (open.has(s.id)) open.delete(s.id); else open.add(s.id); draw(); } }, open.has(s.id) ? 'Close' : 'Edit'),
-      h('button', { type: 'button', className: 'danger', onclick: () => { list.splice(i, 1); draw(); } }, 'Remove')),
+      h('button', { type: 'button', className: 'danger', onclick: () => { broken.delete(s.id); list.splice(i, 1); draw(); } }, 'Remove')),
       open.has(s.id) && h('div', { className: 'stack' }, h('p', {}), form(s)));
   }));
   draw();
@@ -270,7 +274,7 @@ async function layout() {
   return [
     h('div', { className: 'top' }, h('h1', {}, 'App home')), h('p', { className: 'muted' }, 'Changes appear the next time someone opens or refreshes the app. No app update needed.'), box,
     h('div', { className: 'row card' }, h('div', { className: 'grow' }, kind), h('button', { onclick: () => { const s = { id: `s${Date.now().toString(36)}`, type: kind.value, enabled: true, ...structuredClone(fresh[kind.value]) }; list.push(s); open.add(s.id); draw(); } }, 'Add section')),
-    h('div', { className: 'bar' }, h('button', { className: 'go', onclick: act(async () => { ({ value: list } = await api('PUT', '/settings/home', { value: list })); draw(); toast('App home saved'); }) }, 'Save app home')),
+    h('div', { className: 'bar' }, h('button', { className: 'go', onclick: act(async () => { if (broken.size) throw new Error('A free layout is not valid JSON yet. Fix it before you save.'); ({ value: list } = await api('PUT', '/settings/home', { value: list })); draw(); toast('App home saved'); }) }, 'Save app home')),
   ];
 }
 
@@ -316,7 +320,7 @@ async function general() {
     h('div', { className: 'top' }, h('h1', {}, 'Settings')),
     h('div', { className: 'card stack' },
       field('App name', h('input', { required: true, maxLength: 24, value: v.appName, oninput: (e) => (v.appName = e.target.value) }), 'Shown inside the app.'),
-      field('Bottom bar', h('div', { className: 'row' }, ['browse', 'events', 'saved', 'orders'].map((t) => check({ browse: 'Browse', events: 'Tournaments', saved: 'Saved', orders: 'Orders' }[t], v.tabs.includes(t), (e) => { v.tabs = ['home', ...['browse', 'events', 'saved', 'orders'].filter((x) => (x === t ? e.target.checked : v.tabs.includes(x)))]; })))),
+      field('Bottom bar', h('div', { className: 'row' }, ['events', 'saved', 'orders'].map((t) => check({ events: 'Tournaments', saved: 'Saved', orders: 'Orders' }[t], v.tabs.includes(t), (e) => { v.tabs = ['home', 'browse', ...['events', 'saved', 'orders'].filter((x) => (x === t ? e.target.checked : v.tabs.includes(x)))]; }))), 'Home and Browse are always there.'),
       field('Support link', h('input', { type: 'url', placeholder: 'https://wa.me/91…', value: v.supportUrl, oninput: (e) => (v.supportUrl = e.target.value.trim()) }), 'Opens from Help in the app.'),
       n('handoverHours', 'Hours to send a login after payment', 'Buyers see this promise at checkout.', 168),
       n('minAppVersion', 'Oldest app version allowed', 'Older versions are asked to update.'),

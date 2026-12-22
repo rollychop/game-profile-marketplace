@@ -5,6 +5,7 @@ const lines = (v) => v.split('\n').map((x) => x.trim()).filter(Boolean);
 // Games ------------------------------------------------------------------
 const KINDS = [['number', 'Number'], ['text', 'Text'], ['list', 'List of items'], ['choice', 'One of a few'], ['yesno', 'Yes or no']];
 const PLACES = [['fact', 'Profile page only'], ['stat', 'Big number on cards'], ['chip', 'Tag on cards'], ['award', 'Award medal']];
+const placesFor = (kind) => PLACES.filter(([p]) => p === 'fact' || p === 'stat' || (p === 'award' ? kind === 'list' : ['list', 'choice'].includes(kind)));
 
 export async function games(arg, _, { meta, reload, go }) {
   if (!arg) return [
@@ -26,8 +27,8 @@ export async function games(arg, _, { meta, reload, go }) {
     return h('div', { className: 'card stack' },
       h('div', { className: 'grid' },
         field('Label', h('input', { required: true, maxLength: 30, value: f.label, onchange: (e) => { f.label = e.target.value; if (!f.key) { f.key = keyOf(f.label, g.fields); draw(); } } })),
-        field('Kind', select(f.kind, KINDS, (e) => { f.kind = e.target.value; if (f.kind !== 'list' && f.place === 'award') f.place = 'fact'; draw(); })),
-        field('Shown as', select(f.place, PLACES.filter(([p]) => p === 'fact' || p === 'stat' || (p === 'award' ? f.kind === 'list' : ['list', 'choice'].includes(f.kind))), (e) => (f.place = e.target.value)))),
+        field('Kind', select(f.kind, KINDS, (e) => { f.kind = e.target.value; if (!placesFor(f.kind).some(([p]) => p === f.place)) f.place = 'fact'; draw(); })),
+        field('Shown as', select(f.place, placesFor(f.kind), (e) => (f.place = e.target.value)))),
       f.kind === 'choice' && field('Options', h('textarea', { required: true, value: f.options.join('\n'), oninput: (e) => (f.options = lines(e.target.value)) }), 'One per line'),
       h('div', { className: 'row' }, ['number', 'choice', 'yesno'].includes(f.kind) && check('People can filter by it', f.filter, (e) => (f.filter = e.target.checked)), h('span', { className: 'grow' }),
         h('button', { type: 'button', disabled: i === 0, ariaLabel: `Move ${f.label} up`, onclick: () => move(-1) }, '↑'), h('button', { type: 'button', disabled: i === g.fields.length - 1, ariaLabel: `Move ${f.label} down`, onclick: () => move(1) }, '↓'),
@@ -54,7 +55,7 @@ export async function games(arg, _, { meta, reload, go }) {
 function keyOf(label, fields) {
   const words = label.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().split(/\s+/).filter(Boolean);
   let key = words.map((w, i) => (i ? w[0].toUpperCase() + w.slice(1) : w)).join('').replace(/^[^a-z]+/, '').slice(0, 26) || 'field';
-  for (let n = 2, base = key; fields.some((f) => f.key === key); n++) key = `${base}${n}`;
+  for (let n = 2, base = key; key in {} || fields.some((f) => f.key === key); n++) key = `${base}${n}`;
   return key;
 }
 
@@ -128,11 +129,11 @@ export async function screens() {
     const show = async () => { read(); const r = await api('POST', '/screens/preview', { root: s.root, listing: name === 'listing' ? Number(listing.value) : undefined }); phone.replaceChildren(r.root ? preview(r.root, t) : 'Nothing to show'); };
     box.replaceChildren(
       h('div', { className: 'card stack' }, h('div', { className: 'row' }, h('div', { className: 'grow' }, field('Screen', select(name, Object.keys(all).map((k) => [k, k === 'listing' ? 'Profile page' : all[k].title || k]), (e) => { try { read(); name = e.target.value; draw(); } catch (x) { toast(x.message, true); e.target.value = name; } }))),
-        h('button', { type: 'button', onclick: act(async () => { const n = await ask('New page', () => { const i = h('input', { required: true, pattern: '[a-z][a-z0-9\\-]{0,29}' }); return { body: field('Short name', i, 'Small letters. Link to it from the home page or a button.'), value: () => i.value }; }, 'Create'); if (n && !all[n]) { all[n] = { title: n, enabled: false, share: 100, root: { type: 'column', pad: 16, gap: 16, children: [{ type: 'text', text: 'New page', style: 'hero' }] } }; name = n; draw(); } }) }, 'New page')),
+        h('button', { type: 'button', onclick: act(async () => { read(); const n = await ask('New page', () => { const i = h('input', { required: true, pattern: '[a-z][a-z0-9\\-]{0,29}' }); return { body: field('Short name', i, 'Small letters. Link to it from the home page or a button.'), value: () => i.value }; }, 'Create'); if (n && Object.hasOwn(all, n)) throw new Error('A page with this name exists already.'); if (n) { all[n] = { title: n, enabled: false, share: 100, root: { type: 'column', pad: 16, gap: 16, children: [{ type: 'text', text: 'New page', style: 'hero' }] } }; name = n; draw(); } }) }, 'New page')),
         check('Use the server version', s.enabled, (e) => (s.enabled = e.target.checked)),
         name === 'listing' ? [field('Share of phones that get it (%)', h('input', { type: 'number', min: 0, max: 100, value: s.share, oninput: (e) => (s.share = Math.round(Number(e.target.value))) }), 'The rest see the built-in page. The app always adds its own price, risk notice and buy button on profiles for sale.'), field('Profile number for the preview', listing)] : field('Title', h('input', { maxLength: 40, value: s.title, oninput: (e) => (s.title = e.target.value) }))),
       h('div', { className: 'card stack' }, h('h2', {}, 'Blocks'), h('p', { className: 'muted small' }, 'column, row, text, image, button, mark, chip, meter, divider, space, each, native. Fill in data with {{listing.title}}. See docs/SCREENS.md.'), code,
-        h('div', { className: 'row' }, h('button', { type: 'button', onclick: act(show) }, 'Preview'), h('button', { type: 'button', className: 'go', onclick: act(async () => { read(); const r = await api('PUT', '/settings/screens', { value: all }); Object.assign(all, r.value); await show(); toast('Screens saved'); }) }, 'Save screens'),
+        h('div', { className: 'row' }, h('button', { type: 'button', onclick: act(show) }, 'Preview'), h('button', { type: 'button', className: 'go', onclick: act(async () => { read(); const r = await api('PUT', '/settings/screens', { value: all }); Object.assign(all, r.value); draw(); toast('Screens saved'); }) }, 'Save screens'),
           !['listing', 'about'].includes(name) && h('button', { type: 'button', className: 'danger', onclick: () => { delete all[name]; name = Object.keys(all)[0]; draw(); toast('Removed. Save to confirm.'); } }, 'Remove page'))));
     show().catch((e) => phone.replaceChildren(e.message));
   };
@@ -142,15 +143,20 @@ export async function screens() {
 
 /** Rough picture of what the app draws. */
 export function preview(n, t) {
+  const e = draw(n, t);
+  if (n.weight) e.style.flex = `${n.weight} 1 0`;
+  return e;
+}
+function draw(n, t) {
   const c = (k, d) => t.colors[k ?? d], px = (v) => `${Math.round((v ?? 0) * t.spacing)}px`;
   const kids = () => (n.children ?? []).map((k) => preview(k, t));
   const el = (style, ...k) => { const e = h('div', {}, ...k); Object.assign(e.style, style); return e; };
-  const box = { padding: px(n.pad), gap: px(n.gap), display: 'flex', background: n.bg ? c(n.bg) : '', border: n.border ? `1px solid ${c('line')}` : '', borderRadius: n.bg || n.border ? `${t.corner}px` : '', flex: n.weight ? `${n.weight} 1 0` : '' };
+  const box = { padding: px(n.pad), gap: px(n.gap), display: 'flex', background: n.bg ? c(n.bg) : '', border: n.border ? `1px solid ${c('line')}` : '', borderRadius: n.bg || n.border ? `${t.corner}px` : '' };
   const size = { hero: 30, title: 24, price: 20, stat: 20, strong: 16, body: 15, small: 13, label: 12 };
   switch (n.type) {
     case 'column': return el({ ...box, flexDirection: 'column', alignItems: { center: 'center', end: 'flex-end' }[n.align] ?? 'stretch' }, ...kids());
     case 'row': return el({ ...box, alignItems: 'center', flexWrap: n.wrap ? 'wrap' : 'nowrap', overflowX: n.scroll ? 'auto' : '', justifyContent: { between: 'space-between', center: 'center', end: 'flex-end' }[n.align] ?? '' }, ...kids());
-    case 'text': return el({ color: c(n.color, 'text'), fontSize: `${(size[n.style] ?? 15) * t.textScale}px`, lineHeight: 1.25, fontWeight: ['body', 'small'].includes(n.style ?? 'body') ? 500 : 750, textAlign: n.align ?? '', flex: n.weight ? `${n.weight} 1 0` : '' }, n.text);
+    case 'text': return el({ color: c(n.color, 'text'), fontSize: `${(size[n.style] ?? 15) * t.textScale}px`, lineHeight: 1.25, fontWeight: ['body', 'small'].includes(n.style ?? 'body') ? 500 : 750, textAlign: n.align ?? '' }, n.text);
     case 'mark': return el({ color: c(n.color, 'checked'), fontWeight: 700, fontSize: '13px' }, `● ${n.text}`);
     case 'chip': return el({ border: `1px solid ${c('outline')}`, borderRadius: `${t.buttonCorner}px`, padding: '6px 10px', fontSize: '13px' }, n.text);
     case 'button': return el({ background: n.look === 'main' ? c('accent') : '', color: n.look === 'main' ? c('onAccent') : c('text'), border: n.look === 'plain' ? `1px solid ${c('outline')}` : '', borderRadius: `${t.buttonCorner}px`, padding: '14px', textAlign: 'center', fontWeight: 700 }, n.text);

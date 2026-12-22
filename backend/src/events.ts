@@ -41,16 +41,21 @@ export class Events {
   }
   get(id: number, userId?: string) {
     const r = this.row(id);
-    if (r.status === 'draft') throw notFound('Tournament');
     const mine = userId ? (this.db.prepare('SELECT player FROM entries WHERE event_id = ? AND user_id = ?').get(id, userId) as { player: string } | undefined) : undefined;
-    return { ...this.card(r), rules: r.rules, results: JSON.parse(r.results) as EventInput['results'], player: mine?.player ?? null };
+    // People who joined can still open it after its game was hidden.
+    if (r.status === 'draft' || (!mine && !this.games.get(r.game).active)) throw notFound('Tournament');
+    return this.view(r, mine?.player ?? null);
+  }
+  private view(r: Row, player: string | null) {
+    return { ...this.card(r), rules: r.rules, results: JSON.parse(r.results) as EventInput['results'], player };
   }
   join(id: number, userId: string, player: string) {
     return this.db.transaction(() => {
       const r = this.row(id);
       // First, so that a repeat after a lost reply still says yes.
       if (this.db.prepare('SELECT 1 FROM entries WHERE event_id = ? AND user_id = ?').get(id, userId)) return this.get(id, userId);
-      if (r.status !== 'open') throw new ApiError(409, 'closed', 'Entries are closed.');
+      if (r.status === 'draft') throw notFound('Tournament');
+      if (r.status !== 'open' || !this.games.get(r.game).active) throw new ApiError(409, 'closed', 'Entries are closed.');
       if (r.joined >= r.slots) throw new ApiError(409, 'full', 'Every place is taken.');
       this.db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?)').run(id, userId, player, Date.now());
       this.notifications.notify(userId, 'event_joined', { event: r.title }, `event/${id}`);
@@ -58,10 +63,13 @@ export class Events {
     })();
   }
   leave(id: number, userId: string) {
-    const joined = this.db.prepare('SELECT 1 FROM entries WHERE event_id = ? AND user_id = ?').get(id, userId);
-    if (joined && this.row(id).status !== 'open') throw new ApiError(409, 'closed', 'You can only leave while entries are open.');
-    this.db.prepare('DELETE FROM entries WHERE event_id = ? AND user_id = ?').run(id, userId);
-    return this.get(id, userId);
+    return this.db.transaction(() => {
+      const joined = this.db.prepare('SELECT 1 FROM entries WHERE event_id = ? AND user_id = ?').get(id, userId);
+      if (!joined) return this.get(id, userId);
+      if (this.row(id).status !== 'open') throw new ApiError(409, 'closed', 'You can only leave while entries are open.');
+      this.db.prepare('DELETE FROM entries WHERE event_id = ? AND user_id = ?').run(id, userId);
+      return this.view(this.row(id), null);
+    })();
   }
 
   adminGet(id: number) {
@@ -75,6 +83,7 @@ export class Events {
       if (!id) return Number(this.db.prepare(`INSERT INTO events (title,game,starts_at,slots,format,prize,rules,status,results,image,created_at) VALUES (@title,@game,@startsAt,@slots,@format,@prize,@rules,@status,@results,@image,@now)`).run(v).lastInsertRowid);
       const old = this.row(id);
       if (e.slots < old.joined) throw new ApiError(409, 'slots', `${old.joined} people have joined, so there must be at least that many places.`);
+      if (e.status === 'draft' && old.joined > 0) throw new ApiError(409, 'joined', `${old.joined} people have joined, so it cannot go back to draft. Cancel it instead.`);
       this.db.prepare('UPDATE events SET title=@title,game=@game,starts_at=@startsAt,slots=@slots,format=@format,prize=@prize,rules=@rules,status=@status,results=@results,image=@image WHERE id=@id').run(v);
       const note = old.status !== e.status ? { live: 'It has started. Good luck!', done: 'Results are in.', cancelled: 'It was cancelled.', open: '', draft: '' }[e.status] : old.starts_at !== e.startsAt ? 'The start time has changed.' : '';
       if (note) for (const p of this.db.prepare('SELECT user_id FROM entries WHERE event_id = ?').all(id) as { user_id: string }[]) this.notifications.notify(p.user_id, 'event_changed', { event: e.title, note }, `event/${id}`);

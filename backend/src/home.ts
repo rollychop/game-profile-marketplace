@@ -18,7 +18,7 @@ export function buildHome(settings: Settings, listings: Listings, events: Events
         return items.length ? { ...rest, items } : null;
       }
       case 'blocks': {
-        const root = fillNode(s.root, { games: listings.counts() });
+        const root = fillNode(s.root, { games: listings.counts(), appName: settings.get('general').appName });
         return root && { ...rest, root };
       }
       case 'ranking':

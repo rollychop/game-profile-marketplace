@@ -1,12 +1,17 @@
 import { z } from 'zod';
 import type { DB } from './db.js';
-import { DEFAULT_SCREENS, action as link, node, screens } from './screens.js';
+import { names } from './catalog.js';
+import { MAX_ID, money } from './limits.js';
+import { DEFAULT_SCREENS, action, screens, tree } from './screens.js';
 import { PRESETS, theme } from './theme.js';
+
+/** Home banners and shortcuts are not filled with data, so an id here must be a real number. */
+const link = action.refine((a) => !('id' in a) || (typeof a.id === 'number' && a.id > 0 && a.id <= MAX_ID), { path: ['id'], message: 'Use a number' });
 
 const query = z.object({
   game: z.string().optional(),
-  minPrice: z.number().int().optional(),
-  maxPrice: z.number().int().optional(),
+  minPrice: money.optional(),
+  maxPrice: money.optional(),
   sort: z.enum(['newest', 'price_asc', 'price_desc', 'level_desc']).default('newest'),
   featured: z.boolean().optional(),
   limit: z.number().int().min(1).max(20).default(8),
@@ -23,7 +28,7 @@ export const homeSection = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('ranking'), title: z.string().max(60), query }),
   z.object({ ...base, type: z.literal('events'), title: z.string().max(60), limit: z.number().int().min(1).max(10).default(5) }),
   /** Free layout made of the same blocks as server-driven screens. */
-  z.object({ ...base, type: z.literal('blocks'), root: node }),
+  z.object({ ...base, type: z.literal('blocks'), root: tree }),
   z.object({ ...base, type: z.literal('notice'), title: z.string().max(60), body: z.string().max(240), tone: z.enum(['info', 'warning']).default('info') }),
   z.object({ ...base, type: z.literal('ad_slot'), placement: z.string().max(40) }),
 ]);
@@ -44,12 +49,12 @@ export const schemas = {
   general: z.object({
     appName: z.string().trim().min(1).max(24),
     /** Bottom bar, in order. Home always comes first. */
-    tabs: z.array(z.enum(['home', 'browse', 'events', 'saved', 'orders'])).min(2).max(5).refine((t) => t[0] === 'home' && new Set(t).size === t.length, 'Start with home and use each tab once'),
+    tabs: z.array(z.enum(['home', 'browse', 'events', 'saved', 'orders'])).min(2).max(5).refine((t) => t[0] === 'home' && t.includes('browse') && new Set(t).size === t.length, 'Start with home, keep browse, and use each tab once'),
     supportUrl: z.url({ protocol: /^https$/ }).or(z.literal('')),
     handoverHours: z.number().int().min(1).max(168),
-    minAppVersion: z.number().int().min(1),
+    minAppVersion: z.number().int().min(1).max(MAX_ID),
     adsEnabled: z.boolean(),
-    loginTypes: z.array(z.string().min(1).max(30)).min(1),
+    loginTypes: names(30).refine((a) => a.length > 0, 'Add at least one'),
   }),
 };
 export type SettingKey = keyof typeof schemas;
@@ -86,7 +91,10 @@ export class Settings {
   constructor(private db: DB) {}
   get<K extends SettingKey>(key: K): Setting<K> {
     const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-    return row ? (JSON.parse(row.value) as Setting<K>) : DEFAULTS[key];
+    if (!row) return DEFAULTS[key];
+    const saved = JSON.parse(row.value) as Setting<K>;
+    // Settings saved before a new option existed get its default.
+    return key === 'general' || key === 'notifications' ? { ...DEFAULTS[key], ...saved } : saved;
   }
   set<K extends SettingKey>(key: K, value: unknown): Setting<K> {
     const parsed = schemas[key].parse(value) as Setting<K>;

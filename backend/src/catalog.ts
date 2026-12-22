@@ -6,13 +6,16 @@ import { ApiError, notFound } from './errors.js';
  * Games and their profile fields live in the database and are edited in the CMS. Cards, detail pages, filters and the
  * CMS form are all built from the fields, so adding a game or a field needs no code and no app update.
  */
+/** Filters travel as comma-separated lists, and the app draws one row per entry, so entries hold no commas and repeat nothing. */
+export const names = (max: number) => z.array(z.string().trim().min(1).max(max).regex(/^[^,]*$/, 'Do not use commas here')).max(40).transform((a) => [...new Set(a)]);
+
 export const field = z.object({
-  key: z.string().regex(/^[a-z][A-Za-z0-9]{0,29}$/, 'Use letters and numbers, starting with a small letter'),
+  key: z.string().regex(/^[a-z][A-Za-z0-9]{0,29}$/, 'Use letters and numbers, starting with a small letter').refine((k) => !(k in {}), 'This key is reserved, pick another'),
   label: z.string().trim().min(1).max(30),
   kind: z.enum(['number', 'text', 'list', 'choice', 'yesno']),
   /** stat: big number on cards. chip: small tag on cards. award: medal. fact: detail page only. */
   place: z.enum(['stat', 'chip', 'award', 'fact']).default('fact'),
-  options: z.array(z.string().trim().min(1).max(40)).max(40).default([]),
+  options: names(40).default([]),
   /** Lets people filter by it in the app. Works for number, choice and yesno. */
   filter: z.boolean().default(false),
 }).refine((f) => f.kind !== 'choice' || f.options.length > 0, 'A choice needs options')
@@ -21,7 +24,7 @@ export const field = z.object({
 export type Field = z.infer<typeof field>;
 
 export const gameInput = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]{1,19}$/, 'Use small letters, numbers and dashes'),
+  id: z.string().regex(/^[a-z][a-z0-9-]{1,19}$/, 'Use small letters, numbers and dashes').refine((id) => id !== 'new', 'This id is reserved, pick another'),
   name: z.string().trim().min(1).max(30),
   prefix: z.string().regex(/^[A-Z]{2,4}$/, 'Use 2 to 4 capital letters'),
   active: z.boolean().default(true),
@@ -29,10 +32,11 @@ export const gameInput = z.object({
   mode: z.enum(['sale', 'showcase']).default('showcase'),
   /** Where the publisher says that selling is allowed. Sale mode cannot be saved without it. */
   permission: z.string().trim().max(500).default(''),
-  ranks: z.array(z.string().trim().min(1).max(40)).max(40).default([]),
+  ranks: names(40).default([]),
   fields: z.array(field).max(40).default([]),
 }).refine((g) => g.mode === 'showcase' || g.permission.length >= 10, { path: ['permission'], message: 'Say where the publisher allows sales before you turn on selling' })
   .refine((g) => new Set(g.fields.map((f) => f.key)).size === g.fields.length, { path: ['fields'], message: 'Each field key must be different' })
+  .refine((g) => new Set(g.fields.map((f) => f.label.toLowerCase())).size === g.fields.length, { path: ['fields'], message: 'Each field needs its own label' })
   .refine((g) => g.fields.filter((f) => f.place === 'stat').length <= 2, { path: ['fields'], message: 'A card has room for 2 extra stats' });
 export type Game = z.infer<typeof gameInput>;
 

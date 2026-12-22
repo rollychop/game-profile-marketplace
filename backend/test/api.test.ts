@@ -367,3 +367,114 @@ describe('look and server-driven screens', () => {
     expect(() => s.settings.set('screens', { deep: { title: '', enabled: true, share: 100, root } })).toThrow(/12 levels/);
   });
 });
+
+describe('second review', () => {
+  const save = (id: number, over: object = {}) => s.listings.save(listingInput.parse({ ...s.listings.adminGet(id), images: [{ id: 'a'.repeat(32), w: 1, h: 1 }], ...over }), id);
+  const event = { title: 'Cup', game: 'squad', startsAt: Date.now() + 1e6, slots: 4, format: '', prize: '', rules: '', status: 'open' as const, image: null, results: [] };
+  const page = (root: any) => s.settings.set('screens', { ...s.settings.get('screens'), test: { title: '', enabled: true, share: 100, root } });
+  const root = async () => J(await app.inject('/v1/screens/test')).root;
+
+  it('does not sell from a hidden game, or sell it to late money', async () => {
+    only('fake');
+    const [a, b] = [await signIn('a@example.com'), await signIn('b@example.com')];
+    const id = listing(); const late = J(await buy(a, listing()));
+    s.db.prepare('UPDATE orders SET expires_at = 1 WHERE id = ?').run(late.id); s.orders.expireDue();
+    s.games.save({ ...GAME, active: false }, false);
+    expect(code(await buy(b, id))).toBe('not_for_sale');
+    await gateway(late);
+    expect(status(late.id)).toBe('refund_due');
+  });
+  it('refuses names that would break filters or crash a list in the app', () => {
+    const f = GAME.fields[2]!;
+    const bad = (over: object) => () => s.games.save({ ...GAME, ...over }, false);
+    expect(bad({ fields: [{ ...f, options: ['Fast, loud'] }] })).toThrow(/commas/);
+    expect(bad({ fields: [f, { ...f, key: 'other', label: 'STYLE' }] })).toThrow(/own label/);
+    expect(bad({ fields: [{ ...f, key: 'constructor' }] })).toThrow(/reserved/);
+    expect(() => s.games.save({ ...GAME, id: 'new', prefix: 'NW' }, true)).toThrow(/reserved/);
+    expect(s.games.save({ ...GAME, ranks: ['Iron', 'Jade', 'Iron'] }, false).ranks).toEqual(['Iron', 'Jade']);
+  });
+  it('ignores old values in filters after a field changed kind', async () => {
+    s.games.save({ ...GAME, fields: [{ key: 'rare', label: 'Rare', kind: 'text' }] }, false);
+    listing({ attrs: { rare: 'lots' } });
+    s.games.save(GAME, false);
+    expect(J(await app.inject('/v1/listings?game=squad&f=rare:10')).total).toBe(0);
+  });
+  it('keeps a retired rank on an old profile, and finds a renamed game', async () => {
+    const id = listing();
+    s.games.save({ ...GAME, name: 'Other Name', ranks: ['Iron'] }, false);
+    save(id, { title: 'Edited' });
+    expect(s.listings.adminGet(id)).toMatchObject({ title: 'Edited', rank: 'Jade' });
+    expect(() => listing()).toThrow(/not a Other Name rank/);
+    const total = async (q: string) => J(await app.inject(`/v1/listings?q=${q}`)).total;
+    expect([await total('other+edited'), await total('sample')]).toEqual([1, 0]);
+  });
+  it('shows a dash, not zero, for a big number nobody filled in', () => {
+    expect(s.listings.detail(listing({ attrs: {} })).stats.at(-1)).toEqual({ label: 'RARE', value: '–' });
+  });
+  it('hides tournaments of a hidden game, but lets players see and leave theirs', async () => {
+    const id = s.events.save(event); const a = await signIn('a@example.com'); const b = await signIn('b@example.com');
+    const post = (h: any, what: string) => app.inject({ method: 'POST', url: `/v1/events/${id}/${what}`, headers: h, payload: { player: 'Kite' } });
+    await post(a, 'join');
+    expect(() => s.events.save({ ...event, status: 'draft' }, id)).toThrow(/Cancel it instead/);
+    s.games.save({ ...GAME, active: false }, false);
+    expect((await app.inject(`/v1/events/${id}`)).statusCode).toBe(404);
+    expect(code(await post(b, 'join'))).toBe('closed');
+    expect((await app.inject({ url: `/v1/events/${id}`, headers: a })).statusCode).toBe(200);
+    expect(J(await post(a, 'leave'))).toMatchObject({ joined: 0, player: null });
+  });
+  it('sends blocks only in the types the app reads', async () => {
+    const id = listing();
+    page({ type: 'column', children: [
+      { type: 'each', items: 'games', children: [{ type: 'image', url: 'https://a.example/{{ item.count }}.png', label: '{{item.count}}' }, { type: 'meter', value: '{{item.count}}', max: 'abc' }] },
+      { type: 'chip', text: 'a', action: { type: 'listing', id: `${id}` } }, { type: 'chip', text: 'b', action: { type: 'listing', id: '{{nothing}}' } }, { type: 'chip', text: 'c', action: { type: 'listing', id: 'x' } }, { type: 'image', url: '{{nothing}}' },
+    ] });
+    expect((await root()).children).toEqual([
+      { type: 'image', url: 'https://a.example/1.png', label: '1' }, { type: 'meter', value: 1, max: 0 },
+      { type: 'chip', text: 'a', action: { type: 'listing', id } }, { type: 'chip', text: 'b' }, { type: 'chip', text: 'c' },
+    ]);
+    page({ type: 'each', items: 'games', children: [{ type: 'text', text: '{{item.name}}' }, { type: 'text', text: 'two' }] });
+    expect((await root()).children).toHaveLength(2);
+  });
+  it('limits layouts on the home page too, and fills the app name there', async () => {
+    let deep: any = { type: 'text', text: 'x' }; for (let i = 0; i < 14; i++) deep = { type: 'column', children: [deep] };
+    const home = (r: any) => s.settings.set('home', [{ id: 'b', type: 'blocks', root: r }]);
+    expect(() => home(deep)).toThrow(/12 levels/);
+    home({ type: 'text', text: '{{appName}}' });
+    expect(J(await app.inject('/v1/home')).sections[0].root.text).toBe('Game Profiles');
+    expect(() => s.settings.set('home', [{ id: 'h', type: 'hero', title: 'a', body: 'b', cta: 'c', link: { type: 'listing', id: 'x' } }])).toThrow(/number/);
+  });
+  it('gives settings saved by an older version the new defaults', () => {
+    s.db.prepare("INSERT INTO settings VALUES ('general', ?), ('notifications', '{}')").run(JSON.stringify({ appName: 'Old' }));
+    expect(s.settings.get('general')).toMatchObject({ appName: 'Old', tabs: ['home', 'browse', 'events', 'saved', 'orders'] });
+    expect(s.settings.get('notifications').event_changed?.push).toBe(true);
+  });
+  it('answers clearly when an order never got a payment', async () => {
+    only('fake');
+    s.fake.create = async () => { throw new Error('down'); };
+    const a = await signIn('a@example.com');
+    expect(code(await buy(a, listing()))).toBe('gateway_down');
+    const { id } = s.db.prepare('SELECT id FROM orders').get() as any;
+    expect(() => s.orders.recordPayment(id, 4499)).toThrow(/No payment was ever started/);
+    s.fake.create = async () => { s.orders.stopSales('squad'); throw new Error('down'); };
+    expect(code(await buy(a, listing()))).toBe('gateway_down');
+  });
+  it('refuses layouts, tabs and sums that would break the app', () => {
+    const row = (name: string) => ({ type: 'row', children: [{ type: 'column', children: [{ type: 'native', name }] }] });
+    expect(() => page(row('gallery'))).toThrow(/inside a row/);
+    page(row('stats')); page({ type: 'row', children: [{ type: 'meter', value: 1, max: 2, weight: 1 }] });
+    expect((s.settings.get('screens').test!.root.children![0] as any).weight).toBe(1);
+    const g = s.settings.get('general');
+    expect(() => s.settings.set('general', { ...g, tabs: ['home', 'saved'] })).toThrow(/keep browse/);
+    const big = 10_000_001;
+    expect(() => listing({ mrp: big })).toThrow();
+    expect(() => s.settings.set('home', [{ id: 'r', type: 'ranking', title: '', query: { maxPrice: big } }])).toThrow();
+    expect(() => s.settings.set('home', [{ id: 'h', type: 'hero', title: 'a', body: 'b', cta: 'c', link: { type: 'browse', minPrice: big } }])).toThrow();
+  });
+  it('says how long a hold lasts, without trusting the phone clock', async () => {
+    only('fake');
+    const a = await signIn('a@example.com'); const o = J(await buy(a, listing()));
+    expect(o.expiresIn).toBeGreaterThan(9 * 60_000); expect(o.expiresIn).toBeLessThanOrEqual(10 * 60_000);
+    await gateway(o);
+    expect(J(await app.inject({ url: `/v1/orders/${o.id}`, headers: a })).expiresIn).toBeNull();
+  });
+});

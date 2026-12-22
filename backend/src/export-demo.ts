@@ -16,7 +16,7 @@ mkdirSync(out, { recursive: true });
 const items = s.listings.search(listingQuery.parse({ limit: 50 })).items;
 // The demo always carries the server layouts; a switch in the app's settings turns them on.
 const screens = s.settings.get('screens');
-s.settings.set('screens', { ...screens, listing: { ...screens.listing!, enabled: true } });
+s.settings.set('screens', { ...screens, listing: { ...screens.listing!, enabled: true, share: 100 } });
 const pages = Object.keys(screens).filter((k) => k !== 'listing');
 const bundle = {
   config: { ...buildConfig(s), minAppVersion: 1, adsEnabled: false },

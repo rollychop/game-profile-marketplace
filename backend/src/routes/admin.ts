@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Services } from '../app.js';
 import { OWNERSHIP } from '../catalog.js';
 import { fillScreen } from '../home.js';
-import { node } from '../screens.js';
+import { tree } from '../screens.js';
 import { artwork } from '../art.js';
 import { eventInput } from '../events.js';
 import { PRESETS } from '../theme.js';
@@ -89,12 +89,12 @@ export async function adminRoutes(app: FastifyInstance, { s }: { s: Services }) 
     return k as SettingKey;
   };
   app.post('/screens/preview', async (r) => {
-    const b = z.object({ root: node, listing: z.number().int().positive().optional() }).parse(r.body);
+    const b = z.object({ root: tree, listing: z.number().int().positive().optional() }).parse(r.body);
     return { root: fillScreen(s, b.root, b.listing) };
   });
 
   app.get('/settings/:key', async (r) => ({ value: s.settings.get(key(r)) }));
-  app.put('/settings/:key', async (r) => { const k = key(r); const value = s.settings.set(k, (r.body as { value: unknown }).value); audit('settings', k); return { value }; });
+  app.put('/settings/:key', { bodyLimit: 2 * 1024 * 1024 }, async (r) => { const k = key(r); const value = s.settings.set(k, (r.body as { value: unknown }).value); audit('settings', k); return { value }; });
 
   app.post('/broadcast', async (r) => {
     const b = z.object({ title: z.string().trim().min(3).max(60), body: z.string().trim().min(3).max(200), link: z.string().regex(/^(listing\/\d+|event\/\d+|browse)$/).nullable().default(null) }).parse(r.body);

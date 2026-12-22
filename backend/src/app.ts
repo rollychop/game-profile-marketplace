@@ -75,7 +75,7 @@ export async function buildApp(s: Services, opts: { logger?: boolean } = {}) {
   await app.register(fastifyStatic, { root: join(s.cfg.dataDir, 'media'), prefix: '/media/', maxAge: '365d', immutable: true });
   await app.register(fastifyStatic, {
     root: fileURLToPath(new URL('../admin', import.meta.url)), prefix: '/admin/', decorateReply: false, redirect: true,
-    setHeaders: (res) => res.header('content-security-policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; frame-ancestors 'none'"),
+    setHeaders: (res) => res.header('content-security-policy', "default-src 'self'; img-src 'self' https: blob: data:; style-src 'self'; frame-ancestors 'none'"),
   });
   app.get('/', (_r, reply) => reply.redirect('/admin/'));
   app.get('/health', async () => ({ ok: true }));

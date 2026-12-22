@@ -17,6 +17,8 @@ export function contrast(a: string, b: string): number {
 const PAIRS: [ColorName, ColorName, number][] = [
   ['text', 'bg', 4.5], ['text', 'surface', 4.5], ['text', 'raised', 4.5], ['muted', 'bg', 4.5], ['muted', 'surface', 4.5], ['onAccent', 'accent', 4.5],
   ['accent', 'bg', 4.5], ['accent', 'surface', 4.5], ['checked', 'surface', 4.5], ['pending', 'surface', 4.5], ['danger', 'surface', 4.5], ['outline', 'surface', 3],
+  // Server-driven layouts can put these on the page or on raised parts too.
+  ['muted', 'raised', 4.5], ['accent', 'raised', 4.5], ['checked', 'bg', 4.5], ['checked', 'raised', 4.5], ['pending', 'bg', 4.5], ['pending', 'raised', 4.5], ['danger', 'bg', 4.5], ['danger', 'raised', 4.5],
 ];
 
 export const theme = z.object({

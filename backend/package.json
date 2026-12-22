@@ -1,5 +1,5 @@
 {
-  "name": "loadout-backend",
+  "name": "game-profiles-backend",
   "private": true,
   "type": "module",
   "engines": {
