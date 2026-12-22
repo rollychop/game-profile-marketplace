@@ -6,7 +6,8 @@
 - [x] Second backend and CMS review, fixed and tested in a browser; dummy titles match their ranks
 - [x] Second app review and its fixes, reviewed again
 - [x] Emulator round 1: 7 bugs, fixed (scroll place, status and navigation bars, first list, tabs, focus)
-- [ ] Emulator round 2, on version 0.3.0. Backend find fixed: "Back to the app" on the test gateway page is amber
+- [x] Emulator round 2: 8 app findings, mostly offline payment, fixed. Backend find fixed: "Back to the app" on the test gateway page is amber
+- [ ] Emulator round 3, on version 0.4.0: back gesture, newer Android
 - [ ] Run on a real phone
 - [ ] Legal: publisher permission per game, tournaments, payments, terms, privacy
 - [ ] Later: name and brand, iOS build on a Mac, real gateway, Firebase file, ads, iOS Keychain
