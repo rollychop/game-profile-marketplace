@@ -31,10 +31,10 @@ import com.rollychop.profiles.util.*
 import kotlinx.coroutines.*
 
 @Composable
-fun SavedScreen(g: AppGraph, bottom: Dp) {
-    LaunchedEffect(g.server) { if (g.saved.isNotEmpty()) g.refreshSaved() }
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Saved")
+fun SavedScreen(g: AppGraph, bottom: Dp, onBack: (() -> Unit)? = null) {
+    LaunchedEffect(g.server, g.refreshed) { if (g.saved.isNotEmpty()) g.refreshSaved() }
+    Column(Modifier.fillMaxSize().background(Ink.bg)) {
+        TopBar("Saved", onBack)
         if (g.saved.isEmpty()) Empty(Icons.save, "Nothing saved yet", "Tap the ribbon on a profile to keep it here. It works offline too.", "Browse profiles") { g.go(Tab.Browse) }
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Gutter, 4.dp, Gutter, bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(g.saved, { it.card.id }) { s ->
@@ -87,8 +87,9 @@ fun SettingsScreen(g: AppGraph) {
                 else { Text("Sign in to join tournaments and see your orders.", color = Ink.muted); Btn("Sign in", Modifier.fillMaxWidth()) { g.open(Route.SignIn()) } }
             }
             Panel(padding = PaddingValues(0.dp), gap = 0.dp) {
-                // Always here, even when the server leaves Orders out of the bottom bar.
-                if (Tab.Orders !in g.tabs) Go("Your orders") { g.open(Route.Orders) }
+                // Always here, even when the server leaves them out of the bottom bar.
+                if (Tab.Orders !in g.tabs) Go("Your orders") { g.open(Route.TabPage(Tab.Orders)) }
+                if (Tab.Saved !in g.tabs) Go("Saved profiles") { g.open(Route.TabPage(Tab.Saved)) }
                 Go("How worth is worked out") { g.open(Route.Page("about")) }
                 if (g.anySale) Line("How buying works") { Para("Pick a profile and pay. We hold it for you while you pay.", "Once we see your payment, we prepare the login and send it to your order page.", "Sign in, change the password and the linked email, then tell us it works. If it does not, report it from the same page.") }
                 Line("Stay safe") { Para("Pay only from the payment page in this app. We never ask for money in a chat.", "Never share your own OTP or password with anyone, including us.", "We sell only where the publisher allows it. An account can still be banned or claimed back.") }

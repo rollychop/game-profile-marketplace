@@ -32,13 +32,11 @@ import kotlinx.coroutines.*
 
 @Composable
 fun CheckoutScreen(g: AppGraph, id: Int) {
-    val overlay = LocalOverlay.current
     val load = remember { Load<Detail>() }
     var agreed by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<ApiException?>(null) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(id) { g.loadListing(load, id) }
+    LaunchedEffect(id, g.refreshed) { g.loadListing(load, id) }
     val d = load.data
 
     Column(Modifier.fillMaxSize().background(Ink.bg)) {
@@ -71,10 +69,9 @@ fun CheckoutScreen(g: AppGraph, id: Int) {
             val open = d.status != "sold" && g.sells(d.card()) && !g.mustUpdate && !g.offline
             Btn(when { d.status == "sold" -> "Sold"; !g.sells(d.card()) -> "Not for sale"; g.mustUpdate -> "Update the app to buy"; g.offline -> "Needs internet"; else -> "Pay ${rupees(d.price)}" }, Modifier.fillMaxWidth(), enabled = agreed && open, busy = busy) {
                 busy = true; problem = null
-                scope.launch {
-                    try { g.replace(Route.Pay(g.api.createOrder(id, d.price).id)); g.loadOrders() }
-                    catch (e: ApiException) { problem = e; if (e.code in setOf("price_changed", "sold", "not_for_sale")) g.loadListing(load, id); if (e.offline) { g.reached(false); overlay.say(e.message) } }
-                    finally { busy = false }
+                g.buy(id, d.price) { e ->
+                    busy = false; problem = e
+                    if (e != null && e.code in setOf("price_changed", "sold", "not_for_sale")) g.loadListing(load, id)
                 }
             }
         }
@@ -126,7 +123,7 @@ fun PayScreen(g: AppGraph, id: String) {
         TopBar("Payment", g::back)
         if (o == null) { if (load.error != null) Empty(Icons.alert, "Can't load the payment", load.error!!.message) else Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
-            val left = (o.expiresAt ?: 0) - time
+            val left = o.expiresIn?.let { it - (time - load.at) } ?: ((o.expiresAt ?: 0) - time)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Column { Text("Held for you", type.label, Ink.muted); Text(countdown(left), type.title, if (left < 120_000) Ink.pending else Ink.text) }
                 Column(horizontalAlignment = Alignment.End) { Text(o.code, type.label, Ink.muted); Text(rupees(o.amount), type.title, Ink.accent) }

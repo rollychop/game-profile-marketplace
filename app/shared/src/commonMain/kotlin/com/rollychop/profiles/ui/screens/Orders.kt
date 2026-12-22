@@ -89,7 +89,7 @@ private fun OrderCard(g: AppGraph, o: Order) {
 @Composable
 fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
     val overlay = LocalOverlay.current
-    val load = remember(r.id) { Load<Order>().apply { data = g.orders.data?.find { it.id == r.id } } }
+    val load = remember(r.id) { Load<Order>().apply { data = g.orders.data?.find { it.id == r.id }; at = g.orders.at } }
     val scope = rememberCoroutineScope()
     val o = load.data
     // Starts again when a finished order becomes active, for example after a late UTR.

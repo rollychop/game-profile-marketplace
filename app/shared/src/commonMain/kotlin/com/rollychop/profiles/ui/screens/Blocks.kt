@@ -40,13 +40,16 @@ fun Block(g: AppGraph, n: Node, modifier: Modifier = Modifier, part: @Composable
     when (n.type) {
         "column" -> Column(modifier.fillMaxWidth().box(g, n), Arrangement.spacedBy(room(n.gap)), when (n.align) { "center" -> Alignment.CenterHorizontally; "end" -> Alignment.End; else -> Alignment.Start }) { n.children.forEach { Block(g, it, part = part) } }
         "row" -> {
+            // These two scroll sideways themselves and cannot be measured inside a row.
+            val outer = part
+            val part: @Composable (String) -> Unit = { if (it != "gallery" && it != "similar") outer(it) }
             val side: Arrangement.Horizontal = when (n.align) { "between" -> Arrangement.SpaceBetween; "center" -> Arrangement.spacedBy(room(n.gap), Alignment.CenterHorizontally); "end" -> Arrangement.spacedBy(room(n.gap), Alignment.End); else -> Arrangement.spacedBy(room(n.gap)) }
             when {
-                n.scroll -> Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).box(g, n), Arrangement.spacedBy(room(n.gap)), Alignment.CenterVertically) { n.children.forEach { Slim { Block(g, it, part = part) } } }
-                n.wrap -> FlowRow(modifier.fillMaxWidth().box(g, n), side, Arrangement.spacedBy(room(n.gap))) { n.children.forEach { Slim { Block(g, it, part = part) } } }
+                n.scroll -> Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).box(g, n), Arrangement.spacedBy(room(n.gap)), Alignment.CenterVertically) { n.children.forEach { Slim(it) { Block(g, it, part = part) } } }
+                n.wrap -> FlowRow(modifier.fillMaxWidth().box(g, n), side, Arrangement.spacedBy(room(n.gap))) { n.children.forEach { Slim(it) { Block(g, it, part = part) } } }
                 // With large text, side-by-side parts stack so nothing is cut.
                 roomy -> Column(modifier.fillMaxWidth().box(g, n), Arrangement.spacedBy(room(n.gap))) { n.children.forEach { Block(g, it, part = part) } }
-                else -> Row(modifier.fillMaxWidth().box(g, n), side, Alignment.CenterVertically) { n.children.forEach { c -> if (c.weight > 0f) Box(Modifier.weight(c.weight)) { Block(g, c, part = part) } else Slim { Block(g, c, part = part) } } }
+                else -> Row(modifier.fillMaxWidth().box(g, n), side, Alignment.CenterVertically) { n.children.forEach { c -> val w = if (c.weight > 0f) c.weight else if (c.type in STRETCHY) 1f else 0f; if (w > 0f) Box(Modifier.weight(w)) { Block(g, c, part = part) } else Slim(c) { Block(g, c, part = part) } } }
             }
         }
         "text" -> Text(n.text, style(n.style), ink(n.color, Ink.text), modifier.then(if (n.style == "hero" || n.style == "title") Modifier.semantics { heading() } else Modifier), n.lines.coerceAtLeast(1), when (n.align) { "center" -> TextAlign.Center; "end" -> TextAlign.End; else -> null })
@@ -62,7 +65,9 @@ fun Block(g: AppGraph, n: Node, modifier: Modifier = Modifier, part: @Composable
 }
 
 /** Lets full-width blocks take only the room they need inside a row. */
-@Composable private fun Slim(content: @Composable () -> Unit) = Box(Modifier.width(IntrinsicSize.Max)) { content() }
+@Composable private fun Slim(n: Node, content: @Composable () -> Unit) = Box(if (n.type in STRETCHY) Modifier.width(140.dp) else Modifier.width(IntrinsicSize.Max)) { content() }
+/** Blocks with no width of their own. */
+private val STRETCHY = setOf("image", "meter", "divider")
 
 private fun Modifier.box(g: AppGraph, n: Node): Modifier {
     var m = this
@@ -85,7 +90,7 @@ fun PageScreen(g: AppGraph, name: String) {
     var page by remember(name) { mutableStateOf(g.savedScreen(name)) }
     var tries by remember { mutableStateOf(0) }
     var done by remember(name) { mutableStateOf(false) }
-    LaunchedEffect(name, tries) { done = false; page = g.screen(name); done = true }
+    LaunchedEffect(name, tries, g.refreshed) { done = false; page = g.screen(name); done = true }
     Column(Modifier.fillMaxSize().background(Ink.bg)) {
         TopBar(page?.title.orEmpty(), g::back)
         val p = page

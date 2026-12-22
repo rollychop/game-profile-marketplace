@@ -25,6 +25,7 @@ private class Fake(private val demo: DemoApi = DemoApi(0)) : Api by demo {
     /** Runs instead of the real answer, once per queued item. */
     val next = ArrayDeque<suspend () -> Unit>()
     private suspend fun gate(name: String) { calls += name; if (down) throw OFFLINE; next.removeFirstOrNull()?.invoke() }
+    var ended = false
     var cup = Event(1, "Cup", startsAt = 1, slots = 8, joined = 2)
     var order = Order("o1", "OR-1", 100, "reserved", createdAt = 1, listing = Card(1, "SQ-1", "squad", "Squad", "T", 100), payment = PayAction.OpenUrl("https://pay.example"))
     override suspend fun home(): Home { if (down) throw OFFLINE; return demo.home() }
@@ -34,7 +35,7 @@ private class Fake(private val demo: DemoApi = DemoApi(0)) : Api by demo {
     override suspend fun join(id: Int, player: String): Event { gate("join"); cup = cup.copy(player = player, joined = 3); return cup }
     override suspend fun leave(id: Int): Event { gate("leave"); cup = cup.copy(player = null, joined = 2); return cup }
     override suspend fun orders(): List<Order> { if (down) throw OFFLINE; return listOf(order) }
-    override suspend fun submitUtr(id: String, utr: String): Order { gate("utr"); order = order.copy(status = "submitted", utrLast4 = utr.takeLast(4)); return order }
+    override suspend fun submitUtr(id: String, utr: String): Order { gate("utr"); order = order.copy(status = if (ended) "cancelled" else "submitted", utrLast4 = utr.takeLast(4)); return order }
     override suspend fun inbox(): Inbox { if (down) throw OFFLINE; return Inbox(emptyList(), 0) }
 }
 
@@ -144,5 +145,36 @@ class OfflineTest {
         again.restorePlace()
         assertEquals(listOf<Route>(Route.Listing(3, "x")), again.stack.toList())
         again.scope.coroutineContext[Job]!!.cancel()
+    }
+
+    @Test fun answerThisVersionCannotReadIsNotANo() = world { g, api, _ ->
+        g.signedIn(me); settle()
+        api.next += { throw ApiException("update", "Please update.") }
+        g.sendUtr("o1", "123456789012"); until { "utr" in api.calls }; settle()
+        assertTrue(g.outbox.items.isEmpty()); assertNull(g.say)
+    }
+
+    @Test fun repeatedUtrOnAnEndedOrderIsExplained() = world { g, api, _ ->
+        g.signedIn(me); settle()
+        api.next += { api.ended = true }
+        g.sendUtr("o1", "123456789012"); until { g.outbox.items.singleOrNull()?.refused != null }
+    }
+
+    @Test fun hiddenGameCannotBeBought() = world { g, _, _ ->
+        g.refreshAll().join(); until { g.config.games.isNotEmpty() }
+        val c = Card(1, "X-1", "gone", "Gone", "T", 100, forSale = true)
+        assertFalse(g.sells(c)); assertTrue(g.sells(c.copy(game = "squad"))); assertFalse(g.sells(c.copy(game = "island")))
+    }
+
+    @Test fun missingTabsStillOpen() = world { g, _, _ ->
+        g.refreshAll().join(); until { g.config.games.isNotEmpty() }
+        val all = g.tabs; assertEquals(Tab.entries.toList(), all)
+        g.go(Tab.Saved); assertEquals(Tab.Saved, g.tab)
+    }
+
+    @Test fun comesBackByItselfAfterOneTimeout() = world { g, api, _ ->
+        g.refreshAll().join(); val before = g.refreshed
+        g.load(Load<Detail>()) { throw OFFLINE }.join(); assertTrue(g.offline)
+        until { !g.offline && g.refreshed > before }
     }
 }

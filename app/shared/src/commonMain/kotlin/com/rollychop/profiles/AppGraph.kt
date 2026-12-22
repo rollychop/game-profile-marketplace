@@ -29,12 +29,13 @@ sealed interface Route {
     @Serializable data class SignIn(val next: Route? = null) : Route
     @Serializable data class EventPage(val id: Int) : Route
     @Serializable data class Page(val name: String) : Route
-    @Serializable data object Orders : Route
+    /** A tab that the server left out of the bottom bar. Links to it must still work. */
+    @Serializable data class TabPage(val tab: Tab) : Route
     @Serializable data object Inbox : Route
     @Serializable data object Settings : Route
 }
 private val Route.isPrivate get() = this is Route.Checkout || this is Route.Pay || this is Route.OrderPage || this is Route.Inbox
-enum class Tab { Home, Browse, Events, Saved, Orders }
+@Serializable enum class Tab { Home, Browse, Events, Saved, Orders }
 
 /** What a screen is doing. [data] stays on screen while a refresh runs or fails. */
 class Load<T> {
@@ -71,7 +72,7 @@ class AppGraph(
     fun open(r: Route) { if (stack.lastOrNull() != r) stack.add(r) }
     fun replace(r: Route) { stack.removeLastOrNull(); stack.add(r) }
     fun back() { stack.removeLastOrNull() }
-    fun go(t: Tab) { stack.clear(); if (t in tabs) tab = t else if (t == Tab.Orders) stack.add(Route.Orders) else tab = Tab.Home }
+    fun go(t: Tab) { stack.clear(); if (t in tabs) tab = t else stack.add(Route.TabPage(t)) }
     fun keepPlace() = platform.write("nav", AppJson.encodeToString(Nav(tab, stack.toList())))
     /** Android closed the app in the background and the person came back to it. */
     fun restorePlace() {
@@ -148,7 +149,7 @@ class AppGraph(
     /** Old versions can look around and open their orders, but cannot buy. */
     val mustUpdate get() = config.minAppVersion > platform.versionCode
     /** The game's own setting has the last word, so a saved profile cannot be bought after its game left the shop. */
-    fun sells(c: Card) = c.forSale && config.games.find { it.id == c.game }.let { it == null || it.mode == "sale" }
+    fun sells(c: Card) = c.forSale && (config.games.isEmpty() || config.games.any { it.id == c.game && it.mode == "sale" })
     val anySale get() = config.games.any { it.mode == "sale" }
 
     /**
@@ -157,9 +158,9 @@ class AppGraph(
      */
     inline fun <reified T : Any> load(into: Load<T>, key: String? = null, private: Boolean = key?.startsWith("me-") == true, noinline strip: (T) -> T = { it }, noinline block: suspend () -> T): Job {
         if (key != null && into.data == null) cache.get<T>(key)?.let { into.data = it.value; into.at = it.at }
-        return run(into, private, block) { if (key != null) cache.put(key, strip(it)) }
+        return run(into, private, block, gone = { if (key != null) cache.remove(key) }) { if (key != null) cache.put(key, strip(it)) }
     }
-    fun <T : Any> run(into: Load<T>, private: Boolean, block: suspend () -> T, done: (T) -> Unit): Job {
+    fun <T : Any> run(into: Load<T>, private: Boolean, block: suspend () -> T, gone: () -> Unit = {}, done: (T) -> Unit): Job {
         val turn = ++into.turn
         val s = session
         fun mine() = turn == into.turn && (!private || s == session)
@@ -171,20 +172,44 @@ class AppGraph(
                 if (mine()) { into.data = value; into.error = null; into.at = now(); done(value) }
             } catch (e: ApiException) {
                 if (e.offline) reached(false)
-                if (mine()) into.error = e
+                if (mine()) { into.error = e; if (e.status == 404) { into.data = null; gone() } }
             } finally {
                 if (turn == into.turn) into.busy = false
             }
         }
     }
-    fun reached(yes: Boolean) { if (offline == yes) { offline = !yes; if (yes) flush() } }
+    fun reached(yes: Boolean) {
+        if (offline != yes) return
+        offline = !yes
+        if (yes) { back = now(); refreshed++; refreshAll() } else listen()
+    }
+    /** Goes up when the server can be reached again, so an open screen loads itself again. */
+    var refreshed by mutableStateOf(0)
+        private set
+    private var listening: Job? = null
+    private var wait = 3_000L
+    private var back = 0L
+    /** One slow request does not mean the network dropped, so nothing else may tell us that it is back. */
+    private fun listen() {
+        if (listening?.isActive == true) return
+        listening = scope.launch {
+            // One request that always times out must not turn into a fast loop, so the wait only resets after a calm minute.
+            if (now() - back > 60_000) wait = 3_000
+            while (offline) {
+                delay(wait); platform.visible.first { it }
+                if (offline && runCatching { api.config() }.isSuccess) reached(true)
+                wait = (wait * 2).coerceAtMost(60_000)
+            }
+        }
+    }
 
     init {
         Ink.use(config.theme)
         cache.get<Home>("home")?.let { home.data = it.value; home.at = it.at }
         // The demo forgets its orders when the app closes, so saved ones would be ghosts.
         if (api is DemoApi) cache.wipe("me-")
-        scope.launch { platform.online.drop(1).collect { if (it) refreshAll() else offline = true } }
+        if (offline) listen()
+        scope.launch { platform.online.drop(1).collect { if (it) refreshAll() else reached(false) } }
         scope.launch { platform.visible.drop(1).collect { if (it) { flush(); if (now() - home.at > 5 * 60_000) refreshAll() } } }
     }
     fun refreshAll(): Job {
@@ -239,14 +264,19 @@ class AppGraph(
         }
     }
     private suspend fun send(p: Pending, s: Int) {
-        val answer: Any? = when (p.kind) {
+        val answer: Any? = try { when (p.kind) {
             "join" -> api.join(p.target.toInt(), p.value)
             "leave" -> api.leave(p.target.toInt())
             "read" -> api.markRead(p.value.toInt())
-            "utr" -> api.submitUtr(p.target, p.value).also { if (it.status == "reserved") throw ApiException("utr_checked", "We checked this UTR and could not find the money. Enter the right one, or contact support.", status = 409) }
+            "utr" -> api.submitUtr(p.target, p.value).also { if (it.status in setOf("reserved", "cancelled", "expired")) throw ApiException("utr_checked", "We checked this UTR and could not find the money. Enter the right one, or contact support.", status = 409) }
             else -> null
+        } } catch (e: ApiException) {
+            // The server said yes in words this version cannot read. It must not look like a no.
+            if (e.code != "update") throw e
+            null
         }
         if (s != session) return
+        when (p.kind) { "read" -> loadInbox(); "utr" -> if (answer == null) { loadOrders(); orderChanged++ }; else -> if (answer == null) { loadEvents(); eventChanged++ } }
         when (answer) {
             is Event -> keep(answer)
             is Order -> keep(answer)
@@ -294,6 +324,15 @@ class AppGraph(
         inbox.changed(Inbox(box.items.map { it.copy(readAt = it.readAt ?: now()) }, 0))
         inbox.data?.let { cache.put("me-inbox", it) }
         outbox.add(me, "read", "inbox", "$top"); flush()
+    }
+    /** Runs outside the screen: once asked, the server may hold the profile even if the person goes back. */
+    fun buy(id: Int, price: Int, done: (ApiException?) -> Unit) {
+        val s = session
+        scope.launch {
+            val result = try { api.createOrder(id, price).also { if (s == session && stack.lastOrNull() == Route.Checkout(id)) replace(Route.Pay(it.id)) }; null } catch (e: ApiException) { if (e.offline) reached(false); e }
+            if (s == session) loadOrders()
+            done(result)
+        }
     }
     fun sendUtr(order: String, utr: String) { userId?.let { outbox.add(it, "utr", order, utr); flush() } }
 

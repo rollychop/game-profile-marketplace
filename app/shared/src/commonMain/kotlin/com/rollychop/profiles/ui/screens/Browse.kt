@@ -48,7 +48,7 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
             }
         }
     }
-    LaunchedEffect(g.server) { if (b.data == null && !b.busy) g.reloadBrowse() }
+    LaunchedEffect(g.server, g.refreshed) { if ((b.data == null || b.error != null) && !b.busy) g.reloadBrowse() }
     // Back from a profile, the list stays where it was. Only a new search starts at the top.
     var shownFor by rememberSaveable { mutableStateOf(f.toString()) }
     LaunchedEffect(f) { if (shownFor != f.toString()) { shownFor = f.toString(); list.scrollToItem(0); barShown = true } }

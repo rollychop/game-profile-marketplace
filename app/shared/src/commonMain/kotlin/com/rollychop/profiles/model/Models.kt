@@ -175,7 +175,8 @@ data class Node(
     val size: Int = 0,
     val name: String = "",
 ) {
-    fun has(native: String): Boolean = (type == "native" && name == native) || children.any { it.has(native) }
+    /** Rows do not count: a part can be squeezed out of sight there. */
+    fun has(native: String): Boolean = (type == "native" && name == native) || (type != "row" && children.any { it.has(native) })
 }
 @Serializable data class ScreenPage(val title: String = "", val root: Node)
 
@@ -224,6 +225,8 @@ data class Order(
     val note: String = "",
     val createdAt: Long,
     val expiresAt: Long? = null,
+    /** Milliseconds left when the server answered, so a wrong clock on the phone does not matter. */
+    val expiresIn: Long? = null,
     val listing: Card,
     val payment: PayAction? = null,
     val canSubmitUtr: Boolean = false,

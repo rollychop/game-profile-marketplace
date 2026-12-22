@@ -149,7 +149,7 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     }
 
     override suspend fun orders(): List<Order> { net(); tick(); return orders.toList() }
-    override suspend fun order(id: String): Order { net(0); tick(); return find(id) }
+    override suspend fun order(id: String): Order { net(0); tick(); return find(id).let { o -> o.copy(expiresIn = o.expiresAt?.minus(now())) } }
     override suspend fun submitUtr(id: String, utr: String): Order {
         net()
         if (utr.length != 12) throw ApiException("utr_format", "A UTR is 12 digits.", status = 409)

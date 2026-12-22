@@ -38,7 +38,7 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
     val served = "listing" in g.config.screens
     var tree by remember(r.id) { mutableStateOf(if (served) g.savedScreen("listing", r.id)?.root else null) }
     var waiting by remember(r.id) { mutableStateOf(served && tree == null) }
-    LaunchedEffect(r.id) {
+    LaunchedEffect(r.id, g.refreshed) {
         refresh()
         if (served) { val fresh = withTimeoutOrNull(4000) { Result.success(g.screen("listing", r.id)) }; if (fresh != null) tree = fresh.getOrNull()?.root; waiting = false }
     }
@@ -72,6 +72,7 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
                         "similar" -> Similar(g, d, r.id)
                     }
                 }
+                if (root.has("gallery") && root.children.firstOrNull()?.has("gallery") != true) item("s-back") { Box(Modifier.statusBarsPadding().padding(6.dp)) { IconBtn(Icons.back, "Back", onClick = g::back) } }
                 if (!root.has("gallery")) item("s-gallery") { Gallery(g, r, card, pages, pager) { zoom = it } }
                 val parts = if (root.type == "column" && root.bg == null && root.action == null) root.children else listOf(root)
                 itemsIndexed(parts) { i, n ->
@@ -98,7 +99,7 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
             } else {
                 if (d.awards.isNotEmpty()) item { AwardsPanel(d, side) }
                 if (d.ownership.isNotEmpty()) item { OwnershipPanel(d, side) }
-                items(d.groups, { it.title }) { GroupPanel(it, side) }
+                items(d.groups) { GroupPanel(it, side) }
                 if (d.facts.isNotEmpty()) item { FactsPanel(d, side) }
                 if (d.description.isNotBlank()) item { Text(d.description, modifier = side, color = Ink.muted) }
                 if (card.forSale) item { RiskNote(side) } else item { ShowcaseNote(g, side) }

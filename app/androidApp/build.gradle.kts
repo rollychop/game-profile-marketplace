@@ -18,8 +18,8 @@ android {
         applicationId = "com.rollychop.profiles"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
         // Test builds may talk to a laptop on the same Wi-Fi. Builds with a fixed server only use https.
         manifestPlaceholders["cleartext"] = apiUrl.isEmpty().toString()

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,7 +93,13 @@ fun App(g: AppGraph) = Theme {
                                 is Route.SignIn -> SignInScreen(g, route.next)
                                 is Route.EventPage -> EventScreen(g, route.id)
                                 is Route.Page -> PageScreen(g, route.name)
-                                Route.Orders -> OrdersScreen(g, nav, g::back)
+                                is Route.TabPage -> when (route.tab) {
+                                    Tab.Home -> Unit
+                                    Tab.Browse -> Column { TopBar("Browse", g::back); Box(Modifier.consumeWindowInsets(WindowInsets.statusBars)) { BrowseScreen(g, nav) } }
+                                    Tab.Events -> EventsScreen(g, nav, g::back)
+                                    Tab.Saved -> SavedScreen(g, nav, g::back)
+                                    Tab.Orders -> OrdersScreen(g, nav, g::back)
+                                }
                                 Route.Inbox -> InboxScreen(g)
                                 Route.Settings -> SettingsScreen(g)
                             }
@@ -141,7 +149,7 @@ private fun NavBar(g: AppGraph, inset: androidx.compose.ui.unit.Dp) {
 
 @Composable
 private fun LeaveSheet(g: AppGraph, o: Overlay, url: String) = Column(Modifier.padding(Gutter), Arrangement.spacedBy(10.dp)) {
-    val host = url.removePrefix("https://").substringBefore('/').substringAfterLast('@')
+    val host = url.removePrefix("https://").takeWhile { it !in "/?#\\" }.substringAfterLast('@')
     Text("This opens $host in your browser. We never ask you to pay or sign in there.", color = Ink.muted)
     Btn("Open $host", Modifier.fillMaxWidth()) { o.close(); if (!g.platform.open(url)) o.say("No browser found.") }
     Btn("Stay here", Modifier.fillMaxWidth(), Look.Plain) { o.close() }

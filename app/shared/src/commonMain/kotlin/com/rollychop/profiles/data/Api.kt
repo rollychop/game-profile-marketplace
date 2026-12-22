@@ -100,6 +100,8 @@ class HttpApi(private val base: String, private val install: String, private val
     private inline fun <reified T> decode(s: String): T = try {
         AppJson.decodeFromString<T>(s)
     } catch (e: IllegalArgumentException) {
+        // A hotel sign-in page or a proxy answered instead of our server, so nothing was received.
+        if (runCatching { AppJson.parseToJsonElement(s) as JsonObject }.isFailure) throw ApiException("offline", "Can't reach the server. Check your internet and try again.")
         throw ApiException("update", "This version of the app can't read that. Please update the app.")
     }
 

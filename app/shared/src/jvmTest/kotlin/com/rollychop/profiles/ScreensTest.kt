@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.Density
 import com.rollychop.profiles.data.DemoApi
 import com.rollychop.profiles.model.Filters
 import com.rollychop.profiles.model.Link
+import com.rollychop.profiles.model.Node
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -20,7 +21,7 @@ import kotlin.test.assertTrue
 
 /** Draws real screens on dummy data. With -Pshots=folder it also saves them. The classes below run side by side. */
 abstract class Screens {
-    private class Stage(val w: Int, val h: Int, val font: Float) {
+    protected class Stage(val w: Int, val h: Int, val font: Float) {
         val api = DemoApi(0, 60_000)
         val g = AppGraph(TestPlatform(), api, CoroutineScope(Dispatchers.Swing), Dispatchers.Swing)
         val density = 2f
@@ -38,6 +39,12 @@ abstract class Screens {
             val at = androidx.compose.ui.geometry.Offset(x * density, y * density)
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at, type = androidx.compose.ui.input.pointer.PointerType.Touch)
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at, type = androidx.compose.ui.input.pointer.PointerType.Touch)
+        }
+        fun drag(x: Int, from: Int, to: Int) {
+            fun send(kind: androidx.compose.ui.input.pointer.PointerEventType, y: Int) = ui { scene.sendPointerEvent(kind, androidx.compose.ui.geometry.Offset(x * density, y * density), type = androidx.compose.ui.input.pointer.PointerType.Touch) }
+            send(androidx.compose.ui.input.pointer.PointerEventType.Press, from)
+            for (i in 1..6) { send(androidx.compose.ui.input.pointer.PointerEventType.Move, from + (to - from) * i / 6); play(40) }
+            send(androidx.compose.ui.input.pointer.PointerEventType.Release, to); play(80)
         }
         fun until(what: String, done: () -> Boolean) { repeat(60) { if (done()) return; play(200) }; error("Timed out waiting for $what") }
         fun ui(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
@@ -107,6 +114,28 @@ abstract class Screens {
         s.ui { s.scene.close() }
     }
     private fun api(s: Stage) = s.api
+}
+
+/** A layout made to break things must still draw. */
+class OddLayoutTest : Screens() {
+    @Test fun odd() {
+        val s = Stage(360, 640, 1f)
+        fun n(type: String, vararg c: Node) = Node(type, c.toList(), pad = 99, gap = 99, text = "Text", value = 5f, max = 0f, size = 999, url = "x")
+        val native = listOf("gallery", "stats", "ownership", "groups", "facts", "awards", "risk", "similar", "none").map { Node("native", name = it) }
+        val leaves = listOf("text", "image", "button", "mark", "chip", "meter", "divider", "space", "hologram").map { n(it).copy(action = Link("browse")) } + native
+        val row = Node("row", leaves)
+        val tree = Node("column", listOf(row, row.copy(scroll = true), row.copy(wrap = true), Node("row", listOf(Node("column", leaves), Node("row", leaves, scroll = true)), align = "between")) + leaves)
+        val real = s.api
+        val card = runBlocking { real.listings(Filters(game = "squad"), 0, 1).items.first() }
+        s.ui { s.g.cache.put("screen-listing-${card.id}", com.rollychop.profiles.model.ScreenPage("", tree)); real.layouts = true; s.g.refreshAll() }
+        s.until("layouts") { "listing" in s.g.config.screens }
+        s.ui { real.down = true; s.g.open(Route.Listing(card.id, "x")) }
+        s.ui { s.g.cache.put("listing-${card.id}", runBlocking { real.down = false; real.listing(card.id).also { real.down = true } }.let { it.copy(groups = it.groups + it.groups) }) }
+        s.ui { s.g.stack.clear() }; s.play(400); s.ui { s.g.open(Route.Listing(card.id, "x")) }
+        s.shot("odd-1", 1600)
+        repeat(14) { s.drag(180, 500, 120) }; s.shot("odd-2")
+        s.ui { s.scene.close() }
+    }
 }
 
 class PhoneTest : Screens() { @Test fun phone() = tour("phone", 412, 915, 1f) }

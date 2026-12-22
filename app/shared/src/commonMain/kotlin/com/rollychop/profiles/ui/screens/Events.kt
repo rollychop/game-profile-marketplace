@@ -39,11 +39,11 @@ private fun state(e: Event): Triple<String, androidx.compose.ui.graphics.vector.
 private fun starts(e: Event) = "${day(e.startsAt)}, ${clock(e.startsAt)}"
 
 @Composable
-fun EventsScreen(g: AppGraph, bottom: Dp) {
+fun EventsScreen(g: AppGraph, bottom: Dp, onBack: (() -> Unit)? = null) {
     val l = g.events
-    LaunchedEffect(g.server, g.user) { g.loadEvents() }
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Tournaments")
+    LaunchedEffect(g.server, g.user, g.refreshed) { g.loadEvents() }
+    Column(Modifier.fillMaxSize().background(Ink.bg)) {
+        TopBar("Tournaments", onBack)
         Pull({ g.loadEvents() }, Modifier.fillMaxSize().clipToBounds()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Gutter, 4.dp, Gutter, bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(room(12))) {
                 val data = l.data
@@ -81,7 +81,7 @@ fun EventScreen(g: AppGraph, id: Int) {
     val overlay = LocalOverlay.current
     val load = remember(id) { Load<Event>().apply { data = g.events.data?.find { it.id == id } } }
     fun refresh() = g.load(load, "me-event-$id") { g.api.event(id) }
-    LaunchedEffect(id, g.eventChanged, g.user) { refresh() }
+    LaunchedEffect(id, g.eventChanged, g.user, g.refreshed) { refresh() }
     Column(Modifier.fillMaxSize().background(Ink.bg)) {
         TopBar("Tournament", g::back)
         val from = load.data
