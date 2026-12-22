@@ -5,7 +5,7 @@ Updated 2026-12-22. Backend, CMS and app are built and tested. Screens are check
 - No brand names, only our own art, and no release until the legal questions are settled.
 - Payments stay. A game sells only when the backend has it in `sale` mode with the publisher's permission noted. Others are showcase: worth, rank, awards, tournaments.
 - Turning selling off cancels unpaid orders, returns late money and honours payments already sent for checking.
-- Fake hosted gateway and UPI QR + UTR now; real gateways later through `PaymentProvider`. Sticky A/B per user, set in the CMS.
+- Fake hosted gateway and UPI QR + UTR now; real gateways later through `PaymentProvider`. Sticky A/B per user, set in the CMS. Both payment types worked from the emulator against this backend, including failed payments and a late UTR.
 - Fields, look, tabs, home and server-driven screens come from the backend. `SCREENS.md` lists the blocks.
 - The app shows saved data first and works offline (`PLAN.md`). Joining and reading are queued, a UTR is never lost, buying needs internet.
 - The old app is a feature reference only. Do not reuse its keys.

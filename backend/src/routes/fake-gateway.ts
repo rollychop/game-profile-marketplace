@@ -15,7 +15,7 @@ export async function fakeGatewayRoutes(app: FastifyInstance, { s, fake }: { s: 
   const page = (body: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test payment</title>
 <style>*{box-sizing:border-box}body{margin:0;font:16px system-ui;background:#111412;color:#F2EFE6;display:grid;place-items:center;min-height:100vh;padding:24px}main{width:100%;max-width:360px}
 small{color:#A9B2A8}h1{font-size:40px;margin:4px 0 24px}button,a.b{display:block;width:100%;min-height:52px;margin-top:12px;border:1px solid #849186;border-radius:4px;background:#1D231F;color:#F2EFE6;font:600 16px system-ui;text-align:center;line-height:50px;text-decoration:none}
-.p{background:#FFB43D;color:#161100;border-color:#FFB43D}</style><main>${body}</main>`;
+a.p,.p{background:#FFB43D;color:#161100;border-color:#FFB43D}</style><main>${body}</main>`;
 
   app.get('/fake-gateway/:ref', async (r, reply) => {
     const p = find((r.params as { ref: string }).ref);
