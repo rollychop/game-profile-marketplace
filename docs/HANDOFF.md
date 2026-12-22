@@ -1,5 +1,5 @@
 # Handoff
-Updated 2026-12-22. State: backend and CMS done and reviewed (21 tests). App next.
+Updated 2026-12-22. State: backend and CMS done and reviewed. App code is written but has never been compiled, because dl.google.com was blocked. Next: compile, screenshot tests (`./gradlew :shared:jvmTest -Pshots=/tmp/shots`), review, release APK.
 
 ## Decisions
 - Buyers pay in the app. Fake hosted gateway and UPI QR + UTR now; Razorpay or PhonePe later through `PaymentProvider`. Sticky A/B per user, set in the CMS.
