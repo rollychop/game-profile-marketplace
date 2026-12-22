@@ -45,6 +45,7 @@ compose.resources { packageOfResClass = "com.rollychop.profiles.shared" }
 tasks.withType<Test>().configureEach {
     // -Pshots=/some/folder writes the screens there as PNG files.
     providers.gradleProperty("shots").orNull?.let { systemProperty("shots", it); outputs.upToDateWhen { false } }
+    providers.gradleProperty("server").orNull?.let { systemProperty("server", it); outputs.upToDateWhen { false } }
     systemProperty("java.awt.headless", "true")
     maxHeapSize = "1500m"
     setForkEvery(1)
