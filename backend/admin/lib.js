@@ -25,7 +25,7 @@ export function toast(text, bad = false) {
 export async function api(method, path, body) {
   const form = body instanceof FormData;
   const res = await fetch(`/admin/api${path}`, {
-    method, headers: { 'x-loadout-admin': '1', ...(body && !form ? { 'content-type': 'application/json' } : {}) },
+    method, headers: { 'x-cms': '1', ...(body && !form ? { 'content-type': 'application/json' } : {}) },
     body: form ? body : body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

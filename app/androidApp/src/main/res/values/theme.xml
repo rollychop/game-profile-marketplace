@@ -2,7 +2,7 @@
 <resources>
     <color name="ink">#111412</color>
     <color name="amber">#FFB43D</color>
-    <style name="Loadout" parent="android:Theme.Material.NoActionBar">
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
         <item name="android:colorBackground">@color/ink</item>
     </style>

@@ -3,9 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { buildServices } from './app.js';
-import { GAMES } from './catalog.js';
 import { loadConfig } from './config.js';
-import { buildHome } from './home.js';
+import { buildConfig, buildHome, buildScreen } from './home.js';
 import { listingQuery } from './listings.js';
 
 const cfg = loadConfig();
@@ -14,13 +13,19 @@ const out = resolve('../app/shared/src/commonMain/composeResources/files/demo');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-const g = s.settings.get('general');
 const items = s.listings.search(listingQuery.parse({ limit: 50 })).items;
+// The demo always carries the server layouts; a switch in the app's settings turns them on.
+const screens = s.settings.get('screens');
+s.settings.set('screens', { ...screens, listing: { ...screens.listing!, enabled: true } });
+const pages = Object.keys(screens).filter((k) => k !== 'listing');
 const bundle = {
-  config: { games: GAMES.map(({ id, name, ranks }) => ({ id, name, ranks })), loginTypes: g.loginTypes, supportUrl: g.supportUrl, handoverHours: g.handoverHours, minAppVersion: 1, adsEnabled: false },
-  home: buildHome(s.settings, s.listings),
+  config: { ...buildConfig(s), minAppVersion: 1, adsEnabled: false },
+  home: buildHome(s.settings, s.listings, s.events),
   listings: items.map((i) => s.listings.detail(i.id)),
+  events: s.events.list().map((e) => s.events.get(e.id)),
+  screens: { ...Object.fromEntries(pages.map((k) => [k, buildScreen(s, k)])), ...Object.fromEntries(items.map((i) => [`listing:${i.id}`, buildScreen(s, 'listing', i.id)])) },
 };
+s.settings.set('screens', screens);
 const used = new Set<string>();
 const json = JSON.stringify(bundle).replaceAll(new RegExp(`${cfg.publicUrl}/media/([a-z0-9-]+\\.webp)`, 'g'), (_, f: string) => { used.add(f); return `demo:${f}`; });
 writeFileSync(join(out, 'demo.json'), json);

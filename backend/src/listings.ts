@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { GAMES, OWNERSHIP, game } from './catalog.js';
+import { type Field, type Game, type Games, OWNERSHIP } from './catalog.js';
 import type { DB } from './db.js';
 import { ApiError, notFound } from './errors.js';
 
 const answer = z.enum(['yes', 'no', 'unknown']).default('unknown');
 export const image = z.object({ id: z.string().regex(/^[a-f0-9]{32}$/), w: z.number().int().positive(), h: z.number().int().positive() });
 export const listingInput = z.object({
-  game: z.string().refine((g) => !!game(g), 'Unknown game'),
+  game: z.string().max(20),
   title: z.string().trim().min(3).max(90),
   description: z.string().trim().max(2000).default(''),
   price: z.number().int().min(1).max(10_000_000),
@@ -15,7 +15,7 @@ export const listingInput = z.object({
   level: z.number().int().min(0).max(1000),
   rank: z.string().max(40).default(''),
   loginTypes: z.array(z.string().max(30)).max(8),
-  attrs: z.record(z.string(), z.union([z.number().int().min(0), z.string().max(80), z.array(z.string().trim().min(1).max(60)).max(80)])),
+  attrs: z.record(z.string(), z.union([z.boolean(), z.number().int().min(0), z.string().max(80), z.array(z.string().trim().min(1).max(60)).max(80)])),
   ownership: z.object({ emailIncluded: answer, singleLogin: answer, firstOwner: answer, noBans: answer }),
   images: z.array(image).max(12),
   featured: z.boolean().default(false),
@@ -33,6 +33,8 @@ export const listingQuery = z.object({
   login: csv.optional(),
   q: z.string().trim().max(60).optional(),
   ids: csv.optional(),
+  /** Game fields, sent as f=key:value,key:value. */
+  f: z.string().max(500).transform((s) => Object.fromEntries(s.split(',').map((p) => p.split(/:(.*)/s).slice(0, 2)).filter((p) => p.length === 2)) as Record<string, string>).optional(),
   featured: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
   hideSold: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   sort: z.enum(['newest', 'price_asc', 'price_desc', 'level_desc']).default('newest'),
@@ -46,31 +48,43 @@ interface Row {
   status: string; level: number; rank: string; login_types: string; attrs: string; ownership: string; images: string;
   featured: number; checked_at: number | null; created_at: number; updated_at: number; held: number;
 }
-type Attrs = Record<string, number | string | string[]>;
+type Attrs = Record<string, unknown>;
+
+/** A field can change kind after profiles were saved, so old values are checked every time and ignored if they no longer fit. */
+function valid(f: Field, v: unknown): boolean {
+  switch (f.kind) {
+    case 'number': return typeof v === 'number';
+    case 'list': return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
+    case 'choice': return typeof v === 'string' && f.options.includes(v);
+    case 'yesno': return typeof v === 'boolean';
+    case 'text': return typeof v === 'string' && v !== '';
+  }
+}
+const shown = (f: Field, v: unknown) => (f.kind === 'number' ? (v as number).toLocaleString('en-IN') : f.kind === 'yesno' ? (v ? 'Yes' : 'No') : f.kind === 'list' ? String((v as string[]).length) : String(v));
 
 const HELD = `EXISTS (SELECT 1 FROM orders o WHERE o.listing_id = listings.id AND o.holds = 1)`;
 const SORT = { newest: 'created_at DESC', price_asc: 'price ASC', price_desc: 'price DESC', level_desc: 'level DESC' };
 
 export class Listings {
-  constructor(private db: DB, private mediaUrl: (id: string, size: 'thumb' | 'full') => string) {}
+  constructor(private db: DB, private games: Games, private mediaUrl: (id: string, size: 'thumb' | 'full') => string) {}
 
-  card(r: Row) {
-    const g = game(r.game)!;
+  card(r: Row, g: Game = this.games.get(r.game)) {
+    const sale = g.mode === 'sale';
     const attrs = JSON.parse(r.attrs) as Attrs;
     const img = (JSON.parse(r.images) as { id: string; w: number; h: number }[])[0];
-    const stat = g.fields.find((f) => f.stat);
     return {
-      id: r.id, code: r.code, game: r.game, gameName: g.name, title: r.title, price: r.price, mrp: r.mrp,
+      id: r.id, code: r.code, game: r.game, gameName: g.name, title: r.title, price: r.price, mrp: sale ? r.mrp : null, forSale: sale,
       status: r.status === 'sold' ? 'sold' : r.held ? 'reserved' : 'available',
       stats: [
         { label: 'LEVEL', value: String(r.level) },
-        { label: 'RANK', value: r.rank || 'Unranked' },
-        ...(stat ? [{ label: stat.stat!, value: String(attrs[stat.key] ?? 0) }] : []),
+        ...(g.ranks.length ? [{ label: 'RANK', value: r.rank || 'Unranked' }] : []),
+        ...g.fields.filter((f) => f.place === 'stat').map((f) => ({ label: f.label.toUpperCase(), value: valid(f, attrs[f.key]) ? shown(f, attrs[f.key]) : '0' })),
       ],
-      chips: g.fields.filter((f) => f.chip).flatMap((f) => {
-        const v = attrs[f.key];
-        return Array.isArray(v) && v.length ? [v.length === 1 ? v[0]! : `${v.length} ${f.label}`] : [];
+      chips: g.fields.filter((f) => f.place === 'chip' && valid(f, attrs[f.key])).map((f) => {
+        const v = attrs[f.key] as string | string[];
+        return typeof v === 'string' ? v : v.length === 1 ? v[0]! : `${v.length} ${f.label}`;
       }).slice(0, 3),
+      awards: g.fields.filter((f) => f.place === 'award' && valid(f, attrs[f.key])).flatMap((f) => attrs[f.key] as string[]),
       loginTypes: JSON.parse(r.login_types) as string[],
       thumb: img ? this.mediaUrl(img.id, 'thumb') : null,
       image: img ? { url: this.mediaUrl(img.id, 'full'), w: img.w, h: img.h } : null,
@@ -79,7 +93,7 @@ export class Listings {
   }
 
   private where(q: Partial<ListingQuery>, forAdmin = false) {
-    const c = [forAdmin ? '1=1' : q.hideSold ? "status = 'live'" : "status IN ('live','sold')"];
+    const c = [forAdmin ? '1=1' : 'game IN (SELECT id FROM games WHERE active = 1)', forAdmin ? '1=1' : q.hideSold ? "status = 'live'" : "status IN ('live','sold')"];
     const p: unknown[] = [];
     const add = (sql: string, ...v: unknown[]) => { c.push(sql); p.push(...v); };
     const marks = (a: unknown[]) => a.map(() => '?').join(',');
@@ -91,6 +105,16 @@ export class Listings {
     if (q.login?.length) add(`EXISTS (SELECT 1 FROM json_each(login_types) WHERE value IN (${marks(q.login)}))`, ...q.login);
     if (q.ids) add(q.ids.length ? `id IN (${marks(q.ids)})` : '0', ...q.ids.map(Number));
     if (q.featured) add('featured = 1');
+    if (q.game && q.f) {
+      const fields = this.games.find(q.game)?.fields.filter((f) => f.filter) ?? [];
+      for (const [k, v] of Object.entries(q.f)) {
+        const f = fields.find((x) => x.key === k);
+        // The key comes from our own list, never from the request.
+        if (f?.kind === 'number' && /^\d{1,9}$/.test(v)) add(`json_extract(attrs, '$.${f.key}') >= ?`, Number(v));
+        else if (f?.kind === 'choice') add(`json_extract(attrs, '$.${f.key}') = ?`, v);
+        else if (f?.kind === 'yesno') add(`json_extract(attrs, '$.${f.key}') = ?`, v === 'true' ? 1 : 0);
+      }
+    }
     for (const word of (q.q ?? '').toLowerCase().split(/\s+/).filter(Boolean)) add(`search LIKE ? ESCAPE '\\'`, `%${word.replace(/[\\%_]/g, '\\$&')}%`);
     return { sql: c.join(' AND '), params: p };
   }
@@ -106,7 +130,7 @@ export class Listings {
 
   counts() {
     const rows = this.db.prepare("SELECT game, count(*) n FROM listings WHERE status = 'live' GROUP BY game").all() as { game: string; n: number }[];
-    return GAMES.map((g) => ({ id: g.id, name: g.name, count: rows.find((r) => r.game === g.id)?.n ?? 0 }));
+    return this.games.active().map((g) => ({ id: g.id, name: g.name, mode: g.mode, count: rows.find((r) => r.game === g.id)?.n ?? 0 }));
   }
 
   private row(id: number): Row {
@@ -119,8 +143,8 @@ export class Listings {
 
   detail(id: number) {
     const r = this.row(id);
-    if (r.status !== 'live' && r.status !== 'sold') throw notFound('Listing');
-    const g = game(r.game)!;
+    const g = this.games.get(r.game);
+    if (!g.active || (r.status !== 'live' && r.status !== 'sold')) throw notFound('Listing');
     const attrs = JSON.parse(r.attrs) as Attrs;
     const own = JSON.parse(r.ownership) as Record<string, string>;
     const similar = this.db.prepare(`SELECT *, ${HELD} held FROM listings WHERE status = 'live' AND game = ? AND id <> ? ORDER BY abs(price - ?) LIMIT 6`)
@@ -129,11 +153,10 @@ export class Listings {
       ...this.card(r),
       description: r.description,
       images: (JSON.parse(r.images) as { id: string; w: number; h: number }[]).map((i) => ({ url: this.mediaUrl(i.id, 'full'), w: i.w, h: i.h })),
-      facts: g.fields.filter((f) => f.kind !== 'list' && attrs[f.key] !== undefined && attrs[f.key] !== '')
-        .map((f) => ({ label: f.label, value: typeof attrs[f.key] === 'number' ? (attrs[f.key] as number).toLocaleString('en-IN') : String(attrs[f.key]) })),
-      groups: g.fields.filter((f) => f.kind === 'list' && (attrs[f.key] as string[] | undefined)?.length)
+      facts: g.fields.filter((f) => f.kind !== 'list' && f.place !== 'stat' && valid(f, attrs[f.key])).map((f) => ({ label: f.label, value: shown(f, attrs[f.key]) })),
+      groups: g.fields.filter((f) => f.kind === 'list' && f.place !== 'award' && valid(f, attrs[f.key]))
         .map((f) => ({ title: f.label, items: attrs[f.key] as string[] })),
-      ownership: OWNERSHIP.map((o) => ({ label: o.label, answer: own[o.key] ?? 'unknown' })),
+      ownership: !(g.mode === 'sale') ? [] : OWNERSHIP.map((o) => ({ label: o.label, answer: own[o.key] ?? 'unknown' })),
       similar: similar.map((s) => this.card(s)),
     };
   }
@@ -157,18 +180,20 @@ export class Listings {
   }
 
   save(input: ListingInput, id?: number, now = Date.now()): number {
-    const g = game(input.game)!;
+    const g = this.games.get(input.game);
     if (input.rank && !g.ranks.includes(input.rank)) throw new ApiError(400, 'invalid', `${input.rank} is not a ${g.name} rank.`);
     if (input.mrp !== null && input.mrp <= input.price) throw new ApiError(400, 'invalid', 'The old price must be higher than the price.');
-    if (input.status === 'live' && !input.images.length) throw new ApiError(400, 'invalid', 'Add at least one screenshot before going live.');
+    if (input.status === 'live' && !input.images.length) throw new ApiError(400, 'invalid', 'Add artwork before going live.');
     for (const f of g.fields) {
       const v = input.attrs[f.key];
-      const ok = v === undefined || (f.kind === 'list' ? Array.isArray(v) : typeof v === (f.kind === 'number' ? 'number' : 'string'));
-      if (!ok) throw new ApiError(400, 'invalid', `${f.label} has the wrong type.`);
+      const blank = v === undefined || v === '' || (Array.isArray(v) && !v.length);
+      if (!blank && !valid(f, v)) throw new ApiError(400, 'invalid', `${f.label} has a value that does not fit.`);
     }
     const attrs = Object.fromEntries(g.fields.filter((f) => input.attrs[f.key] !== undefined).map((f) => [f.key, input.attrs[f.key]!]));
     return this.db.transaction(() => {
       const old = id ? this.row(id) : undefined;
+      // Values of fields that were removed stay in the row, so putting a field back brings them back.
+      const kept = old?.game === input.game ? Object.fromEntries(Object.entries(JSON.parse(old.attrs) as Attrs).filter(([k]) => !g.fields.some((f) => f.key === k))) : {};
       if (old?.held && (input.status !== old.status || input.game !== old.game)) {
         const done = !!this.db.prepare("SELECT 1 FROM orders WHERE listing_id = ? AND holds = 1 AND status = 'completed'").get(old.id);
         if (!done) throw new ApiError(409, 'held', 'A buyer is holding this listing. Finish or cancel that order first.');
@@ -177,7 +202,7 @@ export class Listings {
       const code = old && old.game === input.game ? old.code : null;
       const v = {
         game: input.game, title: input.title, description: input.description, price: input.price, mrp: input.mrp, status: input.status,
-        level: input.level, rank: input.rank, login_types: JSON.stringify(input.loginTypes), attrs: JSON.stringify(attrs),
+        level: input.level, rank: input.rank, login_types: JSON.stringify(input.loginTypes), attrs: JSON.stringify({ ...kept, ...attrs }),
         ownership: JSON.stringify(input.ownership), images: JSON.stringify(input.images), featured: input.featured ? 1 : 0,
         checked_at: input.checked ? (old?.checked_at ?? now) : null, now,
       };
@@ -190,7 +215,7 @@ export class Listings {
           VALUES (@game,@title,@description,@price,@mrp,@status,@level,@rank,@login_types,@attrs,@ownership,@images,@featured,@checked_at,@now,@now)`).run(v).lastInsertRowid);
       }
       const finalCode = code ?? `${g.prefix}-${String(rowId).padStart(4, '0')}`;
-      const search = [finalCode, input.title, g.name, input.rank, ...Object.values(attrs).flat()].join(' ').toLowerCase();
+      const search = [finalCode, input.title, g.name, input.rank, ...Object.values(attrs).flat().filter((v) => typeof v === 'string')].join(' ').toLowerCase();
       this.db.prepare('UPDATE listings SET code = ?, search = ? WHERE id = ?').run(finalCode, search, rowId);
       return rowId!;
     })();

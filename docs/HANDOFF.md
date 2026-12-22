@@ -1,11 +1,21 @@
 # Handoff
-Updated 2026-12-22. State: backend and CMS done and reviewed. App code is written but has never been compiled, because dl.google.com was blocked. Next: compile, screenshot tests (`./gradlew :shared:jvmTest -Pshots=/tmp/shots`), review, release APK.
+Updated 2026-12-22. Backend, CMS and app are built and tested. Screens are checked with drawn screenshots, not on a real phone yet.
 
 ## Decisions
-- Buyers pay in the app. Fake hosted gateway and UPI QR + UTR now; Razorpay or PhonePe later through `PaymentProvider`. Sticky A/B per user, set in the CMS.
-- Home is server-driven. Notification channels are adapters; the ones without keys only log.
-- Direct APK first: publishers ban account sales and Google Play is a real risk (`research/`).
-- The old BgMISellID app is a feature reference only. Its UI and ads are what to avoid. Do not reuse its keys.
+- No brand names, only our own art, and no release until the legal questions are settled.
+- Payments stay. A game sells only when the backend has it in `sale` mode with the publisher's permission noted. Others are showcase: worth, rank, awards, tournaments.
+- Turning selling off cancels unpaid orders, returns late money and honours payments already sent for checking.
+- Fake hosted gateway and UPI QR + UTR now; real gateways later through `PaymentProvider`. Sticky A/B per user, set in the CMS.
+- Fields, look, tabs, home and server-driven screens come from the backend. `SCREENS.md` lists the blocks.
+- The app shows saved data first and works offline (`PLAN.md`). Joining and reading are queued, a UTR is never lost, buying needs internet.
+- The old app is a feature reference only. Do not reuse its keys.
 
-## Environment
-Google Maven redirects to dl.google.com, which needs allowing in the cloud environment before any Android or Compose build.
+## Run
+- Backend: `cd backend && npm i && npm run seed && npm run dev`, CMS at `/admin` (password `admin` in development).
+- App tests: `./gradlew :shared:jvmTest -Pshots=/tmp/shots`. Two run at a time; three ran out of memory on 15 GB.
+- Dummy data in the app: seed, then `npm run export-demo`.
+- Release key: outside the repo, in the project's files under `signing/`. Copy `keystore.properties` to `app/`.
+- Cloud environment needs dl.google.com allowed. Maven Central limits requests there: use Google's mirror through an init script.
+
+## Settings for testers
+The test build has switches for offline, server-drawn profile pages and three looks.

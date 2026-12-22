@@ -1,17 +1,7 @@
 import { z } from 'zod';
 import type { DB } from './db.js';
-
-const link = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('browse'),
-    game: z.string().optional(),
-    minPrice: z.number().int().optional(),
-    maxPrice: z.number().int().optional(),
-    sort: z.string().optional(),
-  }),
-  z.object({ type: z.literal('listing'), id: z.number().int() }),
-  z.object({ type: z.literal('url'), url: z.url({ protocol: /^https$/ }) }),
-]);
+import { DEFAULT_SCREENS, action as link, node, screens } from './screens.js';
+import { PRESETS, theme } from './theme.js';
 
 const query = z.object({
   game: z.string().optional(),
@@ -29,6 +19,11 @@ export const homeSection = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('budget_chips'), title: z.string().max(60), chips: z.array(z.object({ label: z.string().max(24), link })).max(10) }),
   z.object({ ...base, type: z.literal('listing_rail'), title: z.string().max(60), query }),
   z.object({ ...base, type: z.literal('listing_list'), title: z.string().max(60), query }),
+  /** Numbered, for "most valuable" and similar tables. */
+  z.object({ ...base, type: z.literal('ranking'), title: z.string().max(60), query }),
+  z.object({ ...base, type: z.literal('events'), title: z.string().max(60), limit: z.number().int().min(1).max(10).default(5) }),
+  /** Free layout made of the same blocks as server-driven screens. */
+  z.object({ ...base, type: z.literal('blocks'), root: node }),
   z.object({ ...base, type: z.literal('notice'), title: z.string().max(60), body: z.string().max(240), tone: z.enum(['info', 'warning']).default('info') }),
   z.object({ ...base, type: z.literal('ad_slot'), placement: z.string().max(40) }),
 ]);
@@ -44,7 +39,12 @@ export const schemas = {
     upi: z.object({ payeeName: z.string().max(60), vpa: z.string().regex(/^[\w.\-]{2,}@[A-Za-z][\w.\-]+$/, 'Not a UPI ID').or(z.literal('')), reviewHours: z.number().int().min(1).max(72) }),
   }),
   notifications: z.record(z.string(), channels),
+  theme,
+  screens,
   general: z.object({
+    appName: z.string().trim().min(1).max(24),
+    /** Bottom bar, in order. Home always comes first. */
+    tabs: z.array(z.enum(['home', 'browse', 'events', 'saved', 'orders'])).min(2).max(5).refine((t) => t[0] === 'home' && new Set(t).size === t.length, 'Start with home and use each tab once'),
     supportUrl: z.url({ protocol: /^https$/ }).or(z.literal('')),
     handoverHours: z.number().int().min(1).max(168),
     minAppVersion: z.number().int().min(1),
@@ -57,18 +57,15 @@ export type Setting<K extends SettingKey> = z.infer<(typeof schemas)[K]>;
 
 const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
   home: [
-    { id: 'hero', type: 'hero', enabled: true, title: 'Find your next ID', body: 'See the level, rank, skins and login type before you pay.', cta: 'See new IDs', image: '', link: { type: 'browse', sort: 'newest' } },
+    { id: 'hero', type: 'hero', enabled: true, title: 'What is your profile worth?', body: 'Compare levels, ranks, awards and rare items.', cta: 'See the top profiles', image: '', link: { type: 'browse', sort: 'price_desc' } },
     { id: 'games', type: 'game_switch', enabled: true },
-    { id: 'budget', type: 'budget_chips', enabled: true, title: 'Shop by budget', chips: [
-      { label: 'Under ₹1,000', link: { type: 'browse', maxPrice: 1000 } },
-      { label: '₹1,000 to 5,000', link: { type: 'browse', minPrice: 1000, maxPrice: 5000 } },
-      { label: '₹5,000 to 15,000', link: { type: 'browse', minPrice: 5000, maxPrice: 15000 } },
-      { label: '₹15,000 and up', link: { type: 'browse', minPrice: 15000 } },
-    ] },
+    { id: 'top', type: 'ranking', enabled: true, title: 'Most valuable', query: { sort: 'price_desc', limit: 5 } },
+    { id: 'events', type: 'events', enabled: true, title: 'Tournaments', limit: 5 },
     { id: 'picks', type: 'listing_rail', enabled: true, title: 'Top picks', query: { featured: true, sort: 'newest', limit: 8 } },
+    { id: 'how', type: 'blocks', enabled: true, root: { type: 'column', bg: 'surface', border: true, pad: 16, gap: 8, action: { type: 'page', page: 'about' }, children: [
+      { type: 'mark', text: 'For fun', icon: 'star', color: 'accent' }, { type: 'text', text: 'How we work out what a profile is worth', style: 'strong' }] } },
     { id: 'ad1', type: 'ad_slot', enabled: true, placement: 'home_mid' },
     { id: 'new', type: 'listing_list', enabled: true, title: 'Just added', query: { sort: 'newest', limit: 10 } },
-    { id: 'risk', type: 'notice', enabled: true, title: 'Know before you buy', body: 'Game publishers do not allow account sales. An account can be banned or recovered after purchase.', tone: 'warning' },
   ],
   payments: {
     experiment: 'checkout-1',
@@ -76,11 +73,13 @@ const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
     upi: { payeeName: '', vpa: '', reviewHours: 2 },
   },
   notifications: Object.fromEntries(
-    ['otp', 'payment_submitted', 'payment_rejected', 'order_paid', 'order_ready', 'order_completed', 'order_cancelled', 'refund_due', 'refunded', 'dispute_opened', 'broadcast'].map(
-      (t) => [t, { push: t !== 'otp', email: !['payment_submitted', 'broadcast'].includes(t), sms: t === 'otp', whatsapp: ['order_paid', 'order_ready'].includes(t) }],
+    ['otp', 'payment_submitted', 'payment_rejected', 'order_paid', 'order_ready', 'order_completed', 'order_cancelled', 'refund_due', 'refunded', 'dispute_opened', 'event_joined', 'event_changed', 'broadcast'].map(
+      (t) => [t, { push: t !== 'otp', email: !['payment_submitted', 'event_joined', 'event_changed', 'broadcast'].includes(t), sms: t === 'otp', whatsapp: ['order_paid', 'order_ready'].includes(t) }],
     ),
   ),
-  general: { supportUrl: '', handoverHours: 12, minAppVersion: 1, adsEnabled: false, loginTypes: ['Google', 'Facebook', 'X (Twitter)', 'Play Games', 'Apple', 'VK', 'Phone', 'Email'] },
+  theme: PRESETS.Night!,
+  screens: DEFAULT_SCREENS,
+  general: { appName: 'Game Profiles', tabs: ['home', 'browse', 'events', 'saved', 'orders'], supportUrl: '', handoverHours: 12, minAppVersion: 1, adsEnabled: false, loginTypes: ['Email', 'Phone', 'Social account', 'Console account', 'Game ID'] },
 };
 
 export class Settings {

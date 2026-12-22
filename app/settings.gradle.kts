@@ -4,5 +4,5 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "Loadout"
+rootProject.name = "GameProfiles"
 include(":shared", ":androidApp")

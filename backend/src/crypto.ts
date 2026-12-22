@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 
-const key = (secret: string, purpose: string) => Buffer.from(hkdfSync('sha256', secret, 'loadout', purpose, 32));
+const key = (secret: string, purpose: string) => Buffer.from(hkdfSync('sha256', secret, 'game-profiles', purpose, 32));
 
 export const token = () => randomBytes(32).toString('base64url');
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');

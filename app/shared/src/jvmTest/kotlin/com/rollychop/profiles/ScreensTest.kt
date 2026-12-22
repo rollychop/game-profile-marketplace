@@ -1,0 +1,118 @@
+package com.rollychop.profiles
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.rollychop.profiles.data.DemoApi
+import com.rollychop.profiles.model.Filters
+import com.rollychop.profiles.model.Link
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.swing.SwingUtilities
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Draws real screens on dummy data. With -Pshots=folder it also saves them. The classes below run side by side. */
+abstract class Screens {
+    private class Stage(val w: Int, val h: Int, val font: Float) {
+        val api = DemoApi(0, 60_000)
+        val g = AppGraph(TestPlatform(), api, CoroutineScope(Dispatchers.Swing), Dispatchers.Swing)
+        val density = 2f
+        val scene = ImageComposeScene((w * density).toInt(), (h * density).toInt(), Density(density, font), Dispatchers.Swing) {
+            CompositionLocalProvider(LocalDensity provides Density(density, font)) { App(g) }
+        }
+        var t = 0L
+        /** Runs the app for a while of its own time, then returns the last frame. */
+        fun play(ms: Int): org.jetbrains.skia.Image {
+            var img: org.jetbrains.skia.Image? = null
+            repeat(ms / 40) { Thread.sleep(12); SwingUtilities.invokeAndWait { t += 40_000_000; img = scene.render(t) } }
+            return img!!
+        }
+        fun tap(x: Int, y: Int) = ui {
+            val at = androidx.compose.ui.geometry.Offset(x * density, y * density)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at, type = androidx.compose.ui.input.pointer.PointerType.Touch)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at, type = androidx.compose.ui.input.pointer.PointerType.Touch)
+        }
+        fun until(what: String, done: () -> Boolean) { repeat(60) { if (done()) return; play(200) }; error("Timed out waiting for $what") }
+        fun ui(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
+        fun shot(name: String, ms: Int = 1200) {
+            val data = play(ms).encodeToData()!!.bytes
+            assertTrue(data.size > 8_000, "$name looks blank")
+            System.getProperty("shots")?.let { File(it).mkdirs(); File(it, "$name.png").writeBytes(data) }
+        }
+    }
+
+    protected fun tour(tag: String, w: Int, h: Int, font: Float) {
+        val s = Stage(w, h, font)
+        val g = s.g
+        s.shot("$tag-01-home", 2400)
+        s.ui { g.openLink(Link("browse", game = "squad")) }; s.shot("$tag-02-browse")
+        s.tap(w / 2 - 60, h - 95); s.shot("$tag-17-filter"); s.tap(w / 2, 8); s.play(600)
+        s.ui { g.setFilters(Filters(minPrice = 1000, maxPrice = 15000, ranks = setOf("Opal", "Topaz", "Comet"))) }; s.shot("$tag-03-filtered")
+        s.ui { g.setFilters(Filters(q = "zzzz")) }; s.shot("$tag-04-empty")
+        val card = runBlocking { api(s).listings(Filters(game = "squad", sort = "price_desc"), 0, 5).items.first { it.status == "available" } }
+        s.ui { g.open(Route.Listing(card.id, "browse")) }; s.shot("$tag-05-listing")
+        s.ui { g.toggleSaved(card); g.open(Route.SignIn(Route.Checkout(card.id))) }; s.shot("$tag-06-signin")
+        val session = runBlocking { api(s).verify("you@example.com", "123456") }
+        s.ui { g.signedIn(session); g.replace(Route.Checkout(card.id)) }; s.shot("$tag-07-checkout")
+        val first = runBlocking { api(s).createOrder(card.id, card.price) }
+        s.ui { g.replace(Route.Pay(first.id)) }; s.shot("$tag-08-pay-upi")
+        runBlocking { withContext(Dispatchers.Swing) { api(s).submitUtr(first.id, "123456789012") } }
+        s.until("the pay page to notice the UTR") { g.stack.last() is Route.OrderPage }
+        s.shot("$tag-09-checking")
+        assertEquals(Route.OrderPage(first.id), g.stack.last())
+        s.api.step = 300
+        val other = runBlocking { api(s).listings(Filters(game = "squad"), 0, 9).items.first { it.status == "available" } }
+        Thread.sleep(400)
+        val second = runBlocking { api(s).order(first.id); api(s).createOrder(other.id, other.price) }
+        s.ui { g.stack.clear(); g.open(Route.Pay(second.id)) }; s.shot("$tag-10-pay-hosted")
+        s.ui { s.api.payDemo(second.id, true) }; s.until("payment to arrive") { (g.stack.last() as? Route.OrderPage)?.justPaid == true }; s.shot("$tag-11-paid")
+        Thread.sleep(2700); s.shot("$tag-12-ready")
+        s.ui { g.go(Tab.Orders) }; s.shot("$tag-13-orders")
+        s.ui { g.go(Tab.Saved) }; s.shot("$tag-14-saved")
+        s.ui { g.open(Route.Inbox) }; s.shot("$tag-15-inbox")
+        s.ui { g.replace(Route.Settings) }; s.shot("$tag-16-settings")
+        val show = runBlocking { api(s).listings(Filters(game = "island", sort = "price_desc"), 0, 5).items.first() }
+        s.ui { g.stack.clear(); g.open(Route.Listing(show.id, "browse")) }; s.shot("$tag-20-showcase")
+        s.ui { g.go(Tab.Events) }; s.shot("$tag-21-events")
+        val cup = runBlocking { api(s).events() }
+        s.ui { g.open(Route.EventPage(cup.first { it.status == "open" }.id)) }; s.shot("$tag-22-event")
+        s.ui { g.replace(Route.EventPage(cup.first { it.status == "done" }.id)) }; s.shot("$tag-23-results")
+        s.ui { g.replace(Route.Page("about")) }; s.shot("$tag-24-page")
+        s.ui { s.api.layouts = true; g.stack.clear(); g.refreshAll() }; s.until("the server layouts") { "listing" in g.config.screens }
+        s.ui { g.open(Route.Listing(card.id, "browse")) }; s.shot("$tag-25-served-sale")
+        s.ui { g.replace(Route.Listing(show.id, "browse")) }; s.shot("$tag-26-served-show")
+        // Offline: what was opened before still works, and nothing can be bought.
+        s.ui { s.api.down = true; g.go(Tab.Home); g.refreshAll() }; s.until("offline") { g.offline }; s.shot("$tag-30-offline-home")
+        s.ui { g.openLink(Link("browse", maxPrice = 99_999)) }; s.until("saved profiles") { g.browseLocal }; s.shot("$tag-31-offline-browse")
+        assertTrue(g.browse.data!!.items.any { it.id == show.id })
+        s.ui { g.open(Route.Listing(card.id, "browse")) }; s.shot("$tag-32-offline-listing")
+        s.ui { g.go(Tab.Orders) }; s.shot("$tag-33-offline-orders")
+        assertTrue(g.orders.data!!.all { it.payment == null } || g.orders.at > 0)
+        s.ui { s.scene.close() }
+    }
+    /** Every look has to hold up on the busiest screens. */
+    protected fun looks(name: String) {
+        val s = Stage(412, 915, 1f); val g = s.g
+        s.ui { s.api.look = name; g.refreshAll() }; s.shot("look-$name-1-home", 2400)
+        s.ui { g.openLink(Link("browse", game = "squad")) }; s.shot("look-$name-2-browse")
+        s.ui { g.open(Route.Listing(g.browse.data!!.items.first { !it.sold }.id, "browse")) }; s.shot("look-$name-3-listing")
+        s.ui { g.replace(Route.Settings) }; s.shot("look-$name-4-settings")
+        s.ui { s.scene.close() }
+    }
+    private fun api(s: Stage) = s.api
+}
+
+class PhoneTest : Screens() { @Test fun phone() = tour("phone", 412, 915, 1f) }
+class SmallTest : Screens() { @Test fun small() = tour("small", 360, 640, 1f) }
+class BigTextTest : Screens() { @Test fun bigText() = tour("big", 360, 720, 2f) }
+class LooksTest : Screens() {
+    @Test fun paper() = looks("Paper")
+    @Test fun harbour() = looks("Harbour")
+}

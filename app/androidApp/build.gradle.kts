@@ -12,10 +12,10 @@ val apiUrl = providers.gradleProperty("apiUrl").getOrElse("")
 require(apiUrl.isEmpty() || apiUrl.startsWith("https://")) { "apiUrl must start with https://" }
 
 android {
-    namespace = "com.rollychop.loadout.android"
+    namespace = "com.rollychop.profiles.android"
     compileSdk { version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = 1 } }
     defaultConfig {
-        applicationId = "com.rollychop.loadout"
+        applicationId = "com.rollychop.profiles"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
         versionCode = 1

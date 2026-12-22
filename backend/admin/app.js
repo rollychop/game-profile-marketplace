@@ -1,9 +1,10 @@
 import { act, api, ask, check, field, h, rupees, select, toast, when } from './lib.js';
+import { games, look, screens, tournaments } from './more.js';
 
 const root = document.getElementById('app');
 let meta;
 
-const PAGES = { home: ['Overview', overview], listings: ['Listings', listings], orders: ['Orders', orders], layout: ['App home', layout], payments: ['Payments', payments], notify: ['Notifications', notify], settings: ['Settings', general] };
+const PAGES = { home: ['Overview', overview], listings: ['Profiles', listings], orders: ['Orders', orders], games: ['Games', games], events: ['Tournaments', tournaments], layout: ['App home', layout], look: ['Look', look], screens: ['Screens', screens], payments: ['Payments', payments], notify: ['Notifications', notify], settings: ['Settings', general] };
 const STATUS = {
   reserved: ['Waiting for payment', 'wait'], submitted: ['Check payment', 'wait'], paid: ['Send login', 'wait'], ready: ['Login sent', 'ok'], completed: ['Completed', 'ok'],
   disputed: ['Problem reported', 'bad'], expired: ['Expired', ''], cancelled: ['Cancelled', ''], refund_due: ['Refund to send', 'bad'], refunded: ['Refunded', ''],
@@ -17,10 +18,10 @@ async function render() {
     meta ??= await api('GET', '/meta');
     const stats = await api('GET', '/stats');
     const [, view] = PAGES[page] ?? PAGES.home;
-    const body = await view(arg, stats);
+    const body = await view(arg, stats, { meta, reload: () => { meta = undefined; return render(); }, go });
     const todo = stats.toReview + stats.toDeliver + stats.disputes + stats.refunds;
     root.replaceChildren(h('div', { className: 'shell' },
-      h('nav', {}, h('b', {}, 'Loadout'),
+      h('nav', {}, h('b', {}, meta.appName),
         Object.entries(PAGES).map(([k, [name]]) => h('a', { href: `#/${k}`, className: k === page ? 'on' : '' }, name, k === 'orders' && todo > 0 && h('i', {}, todo))),
         h('button', { onclick: act(async () => { await api('POST', '/logout'); meta = undefined; signIn(); }) }, 'Sign out')),
       h('main', {}, body)));
@@ -34,18 +35,18 @@ async function render() {
 function signIn() {
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   root.replaceChildren(h('form', { className: 'login stack', onsubmit: act(async () => { await api('POST', '/login', { password: pw.value }); render(); }) },
-    h('h1', {}, 'Loadout CMS'), field('Password', pw), h('button', { className: 'go' }, 'Sign in')));
+    h('h1', {}, 'CMS sign in'), field('Password', pw), h('button', { className: 'go' }, 'Sign in')));
   pw.focus();
 }
 
 async function overview(_, s) {
   const tile = (n, label, href) => h('a', { className: 'card', href }, h('strong', {}, n), label);
   return [
-    h('div', { className: 'top' }, h('h1', {}, 'Overview'), h('a', { className: 'btn go', href: '#/listings/new' }, 'Add listing')),
+    h('div', { className: 'top' }, h('h1', {}, 'Overview'), h('a', { className: 'btn go', href: '#/listings/new' }, 'Add profile')),
     h('div', { className: 'grid stats' },
       tile(s.toReview, 'Payments to check', '#/orders/submitted'), tile(s.toDeliver, 'Logins to send', '#/orders/paid'),
       tile(s.disputes, 'Problems reported', '#/orders/disputed'), tile(s.refunds, 'Refunds to send', '#/orders/refund_due'),
-      tile(s.live, 'Live listings', '#/listings'), tile(rupees(s.revenue), 'Paid sales', '#/orders')),
+      tile(s.live, 'Live profiles', '#/listings'), tile(rupees(s.revenue), 'Paid sales', '#/orders')),
     h('p', {}),
     s.variants.length > 0 && h('div', { className: 'card' }, h('h2', {}, 'Checkout test'), h('div', { className: 'scroll' }, h('table', {},
       h('tr', {}, ['Payment method', 'Buyers', 'Paid', 'Rate'].map((t) => h('th', {}, t))),
@@ -62,12 +63,12 @@ async function listings(arg) {
     out.replaceChildren(...(items.length ? items.map((l) => h('a', { className: 'item', href: `#/listings/${l.id}` },
       l.thumb ? h('img', { src: l.thumb, alt: '', loading: 'lazy' }) : h('span', { className: 'noimg' }),
       h('span', { className: 'grow' }, h('b', {}, l.title), h('span', { className: 'muted small' }, `${l.code} · ${l.gameName} · ${l.stats.map((s) => `${s.label.toLowerCase()} ${s.value}`).join(', ')}`)),
-      l.featured && tag('Top pick'), l.status === 'reserved' && tag('On hold', 'wait'), tag(l.rawStatus, l.rawStatus === 'live' ? 'ok' : ''), h('span', { className: 'price' }, rupees(l.price)))) : [h('p', { className: 'muted' }, 'No listings match.')]));
+      l.featured && tag('Top pick'), l.status === 'reserved' && tag('On hold', 'wait'), tag(l.rawStatus, l.rawStatus === 'live' ? 'ok' : ''), h('span', { className: 'price' }, rupees(l.price)))) : [h('p', { className: 'muted' }, 'No profiles match.')]));
   });
   let t;
   await load();
   return [
-    h('div', { className: 'top' }, h('h1', {}, 'Listings'), h('a', { className: 'btn go', href: '#/listings/new' }, 'Add listing')),
+    h('div', { className: 'top' }, h('h1', {}, 'Profiles'), h('a', { className: 'btn go', href: '#/listings/new' }, 'Add profile')),
     h('div', { className: 'row card' },
       h('div', { className: 'grow' }, h('input', { type: 'search', placeholder: 'Search title, ID or item', ariaLabel: 'Search', oninput: (e) => { f.q = e.target.value; clearTimeout(t); t = setTimeout(load, 250); } })),
       h('div', {}, select('', [['', 'All games'], ...meta.games.map((g) => [g.id, g.name])], (e) => { f.game = e.target.value; load(); })),
@@ -77,6 +78,7 @@ async function listings(arg) {
 }
 
 async function editor(id) {
+  if (!meta.games.length) return h('div', { className: 'card stack' }, h('p', {}, 'Add a game first. Profiles take their fields from it.'), h('a', { className: 'btn go', href: '#/games/new' }, 'Add game'));
   const l = id ? await api('GET', `/listings/${id}`) : { game: meta.games[0].id, title: '', description: '', price: '', mrp: null, status: 'draft', level: '', rank: '', loginTypes: [], attrs: {}, ownership: {}, images: [], featured: false, checked: false };
   const set = (k) => (e) => (l[k] = e.target.value);
   const int = (v) => (v === '' || v === null ? null : Math.round(Number(v)));
@@ -88,19 +90,30 @@ async function editor(id) {
       h('div', { className: 'grid' },
         field('Level', h('input', { type: 'number', min: 0, required: true, value: l.level, oninput: set('level') })),
         field('Rank', select(l.rank, [['', 'Unranked'], ...g.ranks], set('rank'))),
-        g.fields.filter((f) => f.kind !== 'list').map((f) => field(f.label, h('input', { type: f.kind === 'number' ? 'number' : 'text', min: 0, maxLength: 80, value: l.attrs[f.key] ?? '', oninput: (e) => (l.attrs[f.key] = e.target.value) })))),
+        g.fields.filter((f) => f.kind !== 'list').map((f) => {
+          const v = l.attrs[f.key];
+          if (f.kind === 'choice') return field(f.label, select(f.options.includes(v) ? v : '', [['', 'Not set'], ...f.options], (e) => (l.attrs[f.key] = e.target.value)));
+          if (f.kind === 'yesno') return field(f.label, select(v === true ? 'yes' : v === false ? 'no' : '', [['', 'Not set'], ['yes', 'Yes'], ['no', 'No']], (e) => (l.attrs[f.key] = e.target.value === '' ? undefined : e.target.value === 'yes')));
+          return field(f.label, h('input', { type: f.kind === 'number' ? 'number' : 'text', min: 0, maxLength: 80, value: typeof v === 'object' || typeof v === 'boolean' ? '' : (v ?? ''), oninput: (e) => (l.attrs[f.key] = e.target.value) }));
+        })),
       h('div', { className: 'grid' }, g.fields.filter((f) => f.kind === 'list').map((f) =>
-        field(f.label, h('textarea', { value: (l.attrs[f.key] ?? []).join('\n'), oninput: (e) => (l.attrs[f.key] = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }), 'One per line')))));
+        field(f.label, h('textarea', { value: (Array.isArray(l.attrs[f.key]) ? l.attrs[f.key] : []).join('\n'), oninput: (e) => (l.attrs[f.key] = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }), 'One per line')))));
   }
   function drawShots() {
     const swap = (i, j) => { [l.images[i], l.images[j]] = [l.images[j], l.images[i]]; drawShots(); };
-    shots.replaceChildren(...l.images.map((m, i) => h('div', { className: 'shot' }, h('img', { src: m.url, alt: `Screenshot ${i + 1}` }),
+    shots.replaceChildren(...l.images.map((m, i) => h('div', { className: 'shot' }, h('img', { src: m.url, alt: `Picture ${i + 1}` }),
       h('div', { className: 'row' },
         h('button', { type: 'button', disabled: i === 0, ariaLabel: 'Move earlier', onclick: () => swap(i, i - 1) }, '←'),
         h('button', { type: 'button', disabled: i === l.images.length - 1, ariaLabel: 'Move later', onclick: () => swap(i, i + 1) }, '→'),
         h('button', { type: 'button', className: 'danger', onclick: () => { l.images.splice(i, 1); drawShots(); } }, 'Remove')))));
   }
-  drawSpecs(); drawShots();
+  const sale = h('div', { className: 'card stack' }), priceName = h('span');
+  function drawSale() {
+    const g = meta.games.find((x) => x.id === l.game);
+    sale.hidden = g.mode !== 'sale';
+    priceName.textContent = g.mode === 'sale' ? 'Price (₹)' : 'Worth (₹), our own estimate';
+  }
+  drawSpecs(); drawShots(); drawSale();
 
   const save = act(async () => {
     const g = meta.games.find((x) => x.id === l.game);
@@ -108,7 +121,9 @@ async function editor(id) {
     for (const f of g.fields) {
       const v = l.attrs[f.key];
       if (v === undefined || v === '' || v === null) continue;
-      attrs[f.key] = f.kind === 'number' ? int(v) : v;
+      // A value from before the field changed kind is left out instead of blocking the save.
+      const fits = { number: Number.isFinite(Number(v)) && typeof v !== 'boolean' && typeof v !== 'object', list: Array.isArray(v), choice: f.options.includes(v), yesno: typeof v === 'boolean', text: typeof v === 'string' }[f.kind];
+      if (fits) attrs[f.key] = f.kind === 'number' ? int(v) : v;
     }
     const body = { game: l.game, title: l.title, description: l.description, price: int(l.price), mrp: int(l.mrp), status: l.status, level: int(l.level) ?? 0, rank: l.rank,
       loginTypes: l.loginTypes, attrs, ownership: l.ownership, images: l.images.map(({ id, w, h: height }) => ({ id, w, h: height })), featured: l.featured, checked: l.checked };
@@ -118,7 +133,7 @@ async function editor(id) {
   });
   const file = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: act(async () => {
     for (const f of file.files) {
-      if (l.images.length >= 12) { toast('12 screenshots is the most a listing can have.', true); break; }
+      if (l.images.length >= 12) { toast('A profile can have 12 pictures.', true); break; }
       const d = new FormData(); d.append('file', f);
       toast(`Uploading ${f.name}`);
       l.images.push(await api('POST', '/images', d)); drawShots();
@@ -127,24 +142,28 @@ async function editor(id) {
   }) });
 
   return h('form', { onsubmit: save },
-    h('div', { className: 'top' }, h('h1', {}, id ? `Edit ${l.code}` : 'New listing'), l.held && tag('A buyer is holding this', 'wait')),
+    h('div', { className: 'top' }, h('h1', {}, id ? `Edit ${l.code}` : 'New profile'), l.held && tag('A buyer is holding this', 'wait')),
     h('div', { className: 'card stack' }, h('h2', {}, 'Basics'),
       field('Title', h('input', { required: true, minLength: 3, maxLength: 90, value: l.title, oninput: set('title') })),
       h('div', { className: 'grid' },
-        field('Game', h('select', { disabled: !!id, onchange: (e) => { l.game = e.target.value; l.rank = ''; l.attrs = {}; drawSpecs(); } }, meta.games.map((g) => h('option', { value: g.id, selected: g.id === l.game }, g.name)))),
-        field('Price (₹)', h('input', { type: 'number', min: 1, step: 1, required: true, value: l.price, oninput: set('price') })),
+        field('Game', h('select', { disabled: !!id, onchange: (e) => { l.game = e.target.value; l.rank = ''; l.attrs = {}; drawSpecs(); drawSale(); } }, meta.games.map((g) => h('option', { value: g.id, selected: g.id === l.game }, g.name)))),
+        field(priceName, h('input', { type: 'number', min: 1, step: 1, required: true, value: l.price, oninput: set('price') })),
         field('Old price (₹)', h('input', { type: 'number', min: 1, step: 1, value: l.mrp ?? '', oninput: set('mrp') }), 'Optional. Shown crossed out.')),
       field('Description', h('textarea', { maxLength: 2000, value: l.description, oninput: set('description') }))),
-    h('div', { className: 'card stack' }, h('h2', {}, 'Screenshots'), h('p', { className: 'muted small' }, 'The first one is the cover. Hide player IDs, emails and phone numbers before you upload.'), shots, file),
+    h('div', { className: 'card stack' }, h('h2', {}, 'Artwork'), h('p', { className: 'muted small' }, 'The first one is the cover. Use only art that is ours. Do not upload screenshots or art from a game.'), shots,
+      h('div', { className: 'row' }, h('button', { type: 'button', className: 'go', onclick: act(async () => {
+        if (l.images.length >= 12) return toast('A profile can have 12 pictures.', true);
+        l.images.push(await api('POST', '/artwork', { game: l.game, level: int(l.level) ?? 0, rank: l.rank, seed: Math.floor(Math.random() * 1e6) })); drawShots();
+      }) }, 'Draw a cover for me'), file)),
     h('div', { className: 'card' }, h('h2', {}, 'Game details'), specs),
-    h('div', { className: 'card stack' }, h('h2', {}, 'Login and ownership'),
+    (sale.replaceChildren(h('h2', {}, 'Login and ownership'),
       h('div', { className: 'row' }, meta.loginTypes.map((t) => check(t, l.loginTypes.includes(t), (e) => (l.loginTypes = e.target.checked ? [...l.loginTypes, t] : l.loginTypes.filter((x) => x !== t))))),
-      h('div', { className: 'grid' }, meta.ownership.map((o) => field(o.label, select(l.ownership[o.key] ?? 'unknown', [['yes', 'Yes'], ['no', 'No'], ['unknown', 'Not sure']], (e) => (l.ownership[o.key] = e.target.value))))),
-      check('I signed in and checked these details myself', l.checked, (e) => (l.checked = e.target.checked))),
+      h('div', { className: 'grid' }, meta.ownership.map((o) => field(o.label, select(l.ownership[o.key] ?? 'unknown', [['yes', 'Yes'], ['no', 'No'], ['unknown', 'Not sure']], (e) => (l.ownership[o.key] = e.target.value)))))), sale),
+    h('div', { className: 'card' }, check('I signed in and checked these details myself', l.checked, (e) => (l.checked = e.target.checked))),
     h('div', { className: 'bar' },
       h('div', {}, select(l.status, [['draft', 'Draft'], ['live', 'Live'], ['sold', 'Sold'], ['archived', 'Archived']], set('status'))),
       check('Top pick', l.featured, (e) => (l.featured = e.target.checked)),
-      h('button', { className: 'go' }, 'Save listing'), h('a', { className: 'btn', href: '#/listings' }, 'Cancel')));
+      h('button', { className: 'go' }, 'Save profile'), h('a', { className: 'btn', href: '#/listings' }, 'Cancel')));
 }
 
 async function orders(status = '') {
@@ -178,7 +197,7 @@ async function orders(status = '') {
       }) }, o.status === 'paid' ? 'Send login' : 'Send new login'));
     if (o.status === 'disputed') b.push(h('button', { onclick: act(async () => { await api('POST', `/orders/${o.id}/close`); done('Closed'); }) }, 'Problem solved'));
     if (['paid', 'ready', 'disputed', 'completed'].includes(o.status)) b.push(h('button', { className: 'danger', onclick: act(async () => {
-      const r = await ask('Refund this order', () => { const t = h('textarea', { required: true, minLength: 3, maxLength: 300 }), again = h('input', { type: 'checkbox' }); return { body: h('div', { className: 'stack' }, field('Reason the buyer will see', t), h('label', { className: 'check' }, again, 'Put the listing back on sale')), value: () => ({ reason: t.value, relist: again.checked }) }; }, 'Start refund', true);
+      const r = await ask('Refund this order', () => { const t = h('textarea', { required: true, minLength: 3, maxLength: 300 }), again = h('input', { type: 'checkbox' }); return { body: h('div', { className: 'stack' }, field('Reason the buyer will see', t), h('label', { className: 'check' }, again, 'Put the profile back on sale')), value: () => ({ reason: t.value, relist: again.checked }) }; }, 'Start refund', true);
       if (r) { await api('POST', `/orders/${o.id}/refund`, r); done('Refund started'); }
     }) }, 'Refund'));
     if (o.status === 'refund_due') b.push(h('button', { className: 'go', onclick: act(async () => { if (await ask('Have you sent the money back?', () => ({ body: h('p', {}, `${rupees(o.received ?? o.amount)} to ${o.buyer}.`), value: () => true }), 'Yes, sent')) { await api('POST', `/orders/${o.id}/refunded`); done('Marked as refunded'); } }) }, 'Mark refund sent'));
@@ -204,10 +223,11 @@ async function orders(status = '') {
 /** Every part of a section is edited from its own shape, so new text or number fields need no new form code. */
 async function layout() {
   let { value: list } = await api('GET', '/settings/home');
-  const names = { hero: 'Banner', game_switch: 'Game switch', budget_chips: 'Budget shortcuts', listing_rail: 'Sideways row', listing_list: 'List', notice: 'Notice', ad_slot: 'Ad space' };
+  const names = { hero: 'Banner', game_switch: 'Game switch', budget_chips: 'Budget shortcuts', listing_rail: 'Sideways row', listing_list: 'List', notice: 'Notice', ad_slot: 'Ad space', ranking: 'Ranking', events: 'Tournaments', blocks: 'Free layout' };
   const fresh = {
     hero: { title: 'New banner', body: 'Say what is new.', cta: 'Look', image: '', link: { type: 'browse' } }, game_switch: {}, budget_chips: { title: 'Shop by budget', chips: [{ label: 'Under ₹1,000', link: { type: 'browse', maxPrice: 1000 } }] },
-    listing_rail: { title: 'New row', query: { sort: 'newest', limit: 8 } }, listing_list: { title: 'New list', query: { sort: 'newest', limit: 10 } }, notice: { title: 'Notice', body: 'Your message.', tone: 'info' }, ad_slot: { placement: 'home_extra' },
+    listing_rail: { title: 'New row', query: { sort: 'newest', limit: 8 } }, listing_list: { title: 'New list', query: { sort: 'newest', limit: 10 } }, notice: { title: 'Notice', body: 'Your message.', tone: 'info' }, ad_slot: { placement: 'home_extra' }, ranking: { title: 'Most valuable', query: { sort: 'price_desc', limit: 5 } }, events: { title: 'Tournaments', limit: 5 },
+    blocks: { root: { type: 'column', bg: 'surface', border: true, pad: 16, gap: 8, children: [{ type: 'text', text: 'New block', style: 'strong' }] } },
   };
   const box = h('div');
   const games = [['', 'All games'], ...meta.games.map((g) => [g.id, g.name])];
@@ -217,8 +237,8 @@ async function layout() {
   const linkForm = (o) => {
     const wrap = h('div', { className: 'grid' });
     const draw = () => wrap.replaceChildren(
-      field('Opens', select(o.link.type, [['browse', 'Browse with filters'], ['listing', 'One listing'], ['url', 'Web page']], (e) => { o.link = e.target.value === 'listing' ? { type: 'listing', id: 1 } : e.target.value === 'url' ? { type: 'url', url: 'https://' } : { type: 'browse' }; draw(); })),
-      ...(o.link.type === 'browse' ? [gamePick(o.link), price(o.link, 'minPrice', 'From ₹'), price(o.link, 'maxPrice', 'Up to ₹')] : o.link.type === 'listing' ? [price(o.link, 'id', 'Listing number')] : [text(o.link, 'url', 'Address (https)')]));
+      field('Opens', select(o.link.type, [['browse', 'Browse with filters'], ['listing', 'One profile'], ['events', 'Tournaments'], ['page', 'One of our pages'], ['url', 'Web page']], (e) => { o.link = e.target.value === 'listing' ? { type: 'listing', id: 1 } : e.target.value === 'url' ? { type: 'url', url: 'https://' } : e.target.value === 'events' ? { type: 'events' } : e.target.value === 'page' ? { type: 'page', page: 'about' } : { type: 'browse' }; draw(); })),
+      ...(o.link.type === 'browse' ? [gamePick(o.link), price(o.link, 'minPrice', 'From ₹'), price(o.link, 'maxPrice', 'Up to ₹')] : o.link.type === 'listing' ? [price(o.link, 'id', 'Profile number')] : o.link.type === 'page' ? [text(o.link, 'page', 'Page name, from Screens')] : o.link.type === 'events' ? [] : [text(o.link, 'url', 'Address (https)')]));
     draw();
     return wrap;
   };
@@ -229,6 +249,8 @@ async function layout() {
     if (s.type === 'hero') f.push(text(s, 'cta', 'Button text'), linkForm(s));
     if (s.type === 'notice') f.push(field('Style', select(s.tone, [['info', 'Info'], ['warning', 'Warning']], (e) => (s.tone = e.target.value))));
     if (s.query) f.push(h('div', { className: 'grid' }, gamePick(s.query), field('Order', select(s.query.sort, [['newest', 'Newest'], ['price_asc', 'Cheapest'], ['price_desc', 'Most expensive'], ['level_desc', 'Highest level']], (e) => (s.query.sort = e.target.value))), price(s.query, 'maxPrice', 'Up to ₹'), price(s.query, 'limit', 'How many (1 to 20)')), check('Top picks only', !!s.query.featured, (e) => { if (e.target.checked) s.query.featured = true; else delete s.query.featured; }));
+    if (s.type === 'events') f.push(price(s, 'limit', 'How many (1 to 10)'));
+    if (s.type === 'blocks') f.push(field('Blocks (JSON)', h('textarea', { rows: 14, className: 'code', value: JSON.stringify(s.root, null, 2), onchange: (e) => { try { s.root = JSON.parse(e.target.value); e.target.setCustomValidity(''); } catch (x) { toast(`That is not valid JSON: ${x.message}`, true); } } }), 'Same blocks as in Screens.'));
     if (s.chips) f.push(s.chips.map((c, i) => h('div', { className: 'card stack' }, text(c, 'label', `Shortcut ${i + 1}`), linkForm(c), h('button', { type: 'button', onclick: () => { s.chips.splice(i, 1); draw(); } }, 'Remove shortcut'))), h('button', { type: 'button', onclick: () => { s.chips.push({ label: 'New', link: { type: 'browse' } }); draw(); } }, 'Add shortcut'));
     return f;
   };
@@ -270,7 +292,7 @@ async function payments() {
 
 async function notify() {
   const [{ value: v }, { items }] = await Promise.all([api('GET', '/settings/notifications'), api('GET', '/deliveries')]);
-  const names = { otp: 'Sign-in code', payment_submitted: 'Payment being checked', payment_rejected: 'Payment not matched', order_paid: 'Payment received', order_ready: 'Login ready', order_completed: 'Order complete', order_cancelled: 'Order cancelled', refund_due: 'Refund started', refunded: 'Refund sent', dispute_opened: 'Problem reported', broadcast: 'Message to everyone' };
+  const names = { otp: 'Sign-in code', payment_submitted: 'Payment being checked', payment_rejected: 'Payment not matched', order_paid: 'Payment received', order_ready: 'Login ready', order_completed: 'Order complete', order_cancelled: 'Order cancelled', refund_due: 'Refund started', refunded: 'Refund sent', dispute_opened: 'Problem reported', event_joined: 'Joined a tournament', event_changed: 'Tournament changed', broadcast: 'Message to everyone' };
   const title = h('input', { required: true, minLength: 3, maxLength: 60 }), body = h('textarea', { required: true, minLength: 3, maxLength: 200 }), link = h('input', { type: 'number', min: 1 });
   return [
     h('div', { className: 'top' }, h('h1', {}, 'Notifications')),
@@ -278,7 +300,7 @@ async function notify() {
       if (!(await ask('Send this to everyone?', () => ({ body: h('p', {}, `${title.value}: ${body.value}`), value: () => true }), 'Send'))) return;
       const r = await api('POST', '/broadcast', { title: title.value, body: body.value, link: link.value ? `listing/${link.value}` : null });
       toast(`Sent to ${r.users} inboxes and ${r.devices} phones`); e.target.reset();
-    }) }, h('h2', {}, 'Message everyone'), field('Title', title), field('Message', body), field('Listing number to open', link, 'Optional'), h('button', { className: 'go' }, 'Send')),
+    }) }, h('h2', {}, 'Message everyone'), field('Title', title), field('Message', body), field('Profile number to open', link, 'Optional'), h('button', { className: 'go' }, 'Send')),
     h('div', { className: 'card' }, h('h2', {}, 'What goes where'), h('p', { className: 'muted small' }, 'Every message also lands in the app inbox. A channel that is not set up sends nothing. Sign-in codes always go by email or SMS.'),
       h('div', { className: 'scroll' }, h('table', {}, h('tr', {}, h('th', {}, 'Message'), meta.channels.map((c) => h('th', {}, `${c.id}${c.configured ? '' : ' (not set up)'}`))),
         Object.entries(v).map(([k, row]) => h('tr', {}, h('td', {}, names[k] ?? k), meta.channels.map((c) => h('td', {}, h('input', { type: 'checkbox', checked: row[c.id], disabled: k === 'otp' || (k === 'broadcast' && c.id !== 'push'), ariaLabel: `${names[k] ?? k} by ${c.id}`, onchange: (e) => (row[c.id] = e.target.checked) }))))))),
@@ -293,6 +315,8 @@ async function general() {
   return h('form', { onsubmit: act(async () => { await api('PUT', '/settings/general', { value: v }); meta = undefined; toast('Settings saved'); render(); }) },
     h('div', { className: 'top' }, h('h1', {}, 'Settings')),
     h('div', { className: 'card stack' },
+      field('App name', h('input', { required: true, maxLength: 24, value: v.appName, oninput: (e) => (v.appName = e.target.value) }), 'Shown inside the app.'),
+      field('Bottom bar', h('div', { className: 'row' }, ['browse', 'events', 'saved', 'orders'].map((t) => check({ browse: 'Browse', events: 'Tournaments', saved: 'Saved', orders: 'Orders' }[t], v.tabs.includes(t), (e) => { v.tabs = ['home', ...['browse', 'events', 'saved', 'orders'].filter((x) => (x === t ? e.target.checked : v.tabs.includes(x)))]; })))),
       field('Support link', h('input', { type: 'url', placeholder: 'https://wa.me/91…', value: v.supportUrl, oninput: (e) => (v.supportUrl = e.target.value.trim()) }), 'Opens from Help in the app.'),
       n('handoverHours', 'Hours to send a login after payment', 'Buyers see this promise at checkout.', 168),
       n('minAppVersion', 'Oldest app version allowed', 'Older versions are asked to update.'),

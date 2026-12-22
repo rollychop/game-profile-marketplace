@@ -1,28 +1,30 @@
-/** Original placeholder "inventory screenshot" art, so the repo and dummy data hold no publisher images. */
-export function artSvg(o: { seed: number; title: string; level: number; rank: string; items: string[]; view: number }) {
-  let x = (o.seed * 7919 + o.view * 104729) >>> 0 || 1;
+import sharp from 'sharp';
+
+/**
+ * All pictures in the app are ours: a crest drawn from the profile's own numbers. No game characters, items or screenshots.
+ * `tier` runs from 0 to 1 and decides how rich the crest looks.
+ */
+export function artSvg(o: { seed: number; level: number; tier: number; view: number }): string {
+  let x = (o.seed * 7919 + o.view * 104729 + 17) >>> 0 || 1;
   const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-  const pal = [['#20332B', '#5FD3B0', '#E9DFC7'], ['#3A2A1C', '#FFB43D', '#F6E7CC'], ['#2B2F3D', '#8FA7D9', '#EDEFF5'], ['#3B2323', '#FF7A66', '#F7DFD6'], ['#2F3320', '#C6D36B', '#F1F2DC']][o.seed % 5]!;
-  const [bg, hi, pale] = pal as [string, string, string];
-  const esc = (s: string) => s.replace(/[<>&"]/g, '');
-  const cells = Array.from({ length: 12 }, (_, i) => {
-    const cx = 660 + (i % 4) * 225, cy = 130 + Math.floor(i / 4) * 205, k = Math.floor(rnd() * 4), rare = rnd() > 0.55;
-    const c = rare ? hi : pale;
-    const shape = [
-      `<path d="M${cx + 25} ${cy + 105}h115l18-22h16v34h-52l-12 28h-22l6-28h-69z" fill="${c}"/>`,
-      `<path d="M${cx + 70} ${cy + 35}l28 0 30 22-14 24-8-5v58h-44v-58l-8 5-14-24z" fill="${c}"/>`,
-      `<path d="M${cx + 40} ${cy + 98}l22-34h72l24 34v24h-118z" fill="${c}"/><circle cx="${cx + 66}" cy="${cy + 124}" r="14" fill="${bg}"/><circle cx="${cx + 134}" cy="${cy + 124}" r="14" fill="${bg}"/>`,
-      `<path d="M${cx + 100} ${cy + 32}l42 24v44l-42 30-42-30v-44z" fill="${c}"/>`,
-    ][k];
-    return `<rect x="${cx}" y="${cy}" width="205" height="185" fill="#000" fill-opacity=".28" stroke="${c}" stroke-opacity="${rare ? 0.9 : 0.25}" stroke-width="3"/>${shape}<text x="${cx + 12}" y="${cy + 172}" font-size="19" fill="${pale}" opacity=".85">${esc((o.items[(i + o.view * 3) % Math.max(1, o.items.length)] ?? 'Item').slice(0, 19))}</text>`;
-  }).join('');
-  const s = 0.9 + rnd() * 0.2;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="720" font-family="DejaVu Sans, sans-serif"><rect width="1600" height="720" fill="${bg}"/>
-<path d="M0 720L${380 + rnd() * 160} 0H620L${300 + rnd() * 80} 720z" fill="${hi}" opacity=".16"/>
-<g transform="translate(310 400) scale(${s})"><ellipse cx="0" cy="285" rx="170" ry="26" fill="#000" opacity=".35"/>
-<path d="M-62-250q62-62 124 0v62q-62 46-124 0z" fill="${pale}"/><path d="M-62-222h124v30h-124z" fill="${bg}"/>
-<path d="M-112-150L-50-178H50L112-150 134 40 88 48 72-60V80H-72V-60L-88 48-134 40z" fill="${hi}"/><path d="M-72 80H72L84 280H18L0 130-18 280H-84z" fill="${pale}" opacity=".85"/>
-<path d="M-150-6h250l34-26h30v58h-96l-22 44h-34l10-44h-172z" fill="#0B0D0C"/></g>
-<text x="40" y="62" font-size="30" font-weight="700" fill="${pale}">${esc(o.title.slice(0, 26))}</text><text x="40" y="98" font-size="22" fill="${pale}" opacity=".75">Level ${o.level}  ${esc(o.rank)}</text>
-<text x="660" y="86" font-size="30" font-weight="700" fill="${pale}">${['Inventory', 'Weapons', 'Collection', 'Season history'][o.view % 4]}</text>${cells}</svg>`;
+  for (let i = 0; i < 4; i++) rnd();
+  const pals = [['#17352C', '#5FD3B0', '#E9DFC7'], ['#40280F', '#FFB43D', '#F9EBD2'], ['#232B45', '#8FB0F0', '#EDF1FA'], ['#45201C', '#FF7A66', '#FBE3DB'], ['#2E3513', '#CBDB6A', '#F4F6DF'], ['#3A1F3A', '#E59BE0', '#F8E9F7']];
+  const [bg, hi, pale] = pals[(o.seed * 5 + 1) % pals.length] as [string, string, string];
+  const cx = [800, 480, 1120][o.view % 3]!, cy = 360;
+  const poly = (n: number, r: number, turn = 0) => Array.from({ length: n }, (_, i) => { const a = turn + (i / n) * Math.PI * 2 - Math.PI / 2; return `${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`; }).join(' ');
+  const star = (n: number, r: number, k: number) => Array.from({ length: n * 2 }, (_, i) => { const a = (i / n) * Math.PI - Math.PI / 2; const q = i % 2 ? r * k : r; return `${(cx + Math.cos(a) * q).toFixed(1)},${(cy + Math.sin(a) * q).toFixed(1)}`; }).join(' ');
+  const sides = [5, 6, 8, 7][Math.floor(rnd() * 4)]!;
+  const rays = 12 + Math.floor(rnd() * 3) * 6;
+  const beams = Array.from({ length: rays }, (_, i) => { const a = (i / rays) * Math.PI * 2; const w = Math.PI / rays / 2; return `<path d="M${cx} ${cy}L${cx + Math.cos(a - w) * 1500} ${cy + Math.sin(a - w) * 1500}L${cx + Math.cos(a + w) * 1500} ${cy + Math.sin(a + w) * 1500}Z" fill="${hi}" opacity="${i % 2 ? 0.07 : 0.14}"/>`; }).join('');
+  const wings = Array.from({ length: Math.round(o.tier * 5) }, (_, i) => [-1, 1].map((s) => `<path d="M${cx + s * (190 + i * 6)} ${cy + 70 - i * 48}l${s * (170 - i * 16)} ${-58 + i * 4}l${s * -26} 48l${s * (-150 + i * 14)} 42z" fill="${i % 2 ? pale : hi}"/>`).join('')).join('');
+  const pips = Math.max(1, Math.round(o.tier * 5));
+  const stars = Array.from({ length: pips }, (_, i) => { const px = cx + (i - (pips - 1) / 2) * 62; return `<path d="M${px} 590l12 24 27 4-19 19 4 27-24-13-24 13 4-27-19-19 27-4z" fill="${hi}"/>`; }).join('');
+  const inner = [
+    `<polygon points="${star(sides, 118, 0.52)}" fill="${bg}"/>`,
+    `<polygon points="${poly(sides, 112, Math.PI / sides)}" fill="none" stroke="${bg}" stroke-width="20"/><circle cx="${cx}" cy="${cy}" r="42" fill="${bg}"/>`,
+    `<path d="M${cx - 88} ${cy + 30}l88-92 88 92v44l-88-92-88 92zM${cx - 60} ${cy + 84}l60-62 60 62v34l-60-62-60 62z" fill="${bg}"/>`,
+  ][Math.floor(rnd() * 3)];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="720"><rect width="1600" height="720" fill="${bg}"/>${beams}${wings}
+<polygon points="${poly(sides, 232)}" fill="${pale}"/><polygon points="${poly(sides, 208)}" fill="${bg}"/><polygon points="${poly(sides, 190)}" fill="${hi}"/>${inner}${stars}</svg>`;
 }
+export const artwork = (o: Parameters<typeof artSvg>[0]) => sharp(Buffer.from(artSvg(o))).png().toBuffer();

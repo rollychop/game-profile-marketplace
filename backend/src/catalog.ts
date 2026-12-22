@@ -1,48 +1,66 @@
-/** Per-game fields. The CMS form, card stats and detail groups are all built from this, so a new game is one entry. */
-export interface Field {
-  key: string;
-  label: string;
-  kind: 'number' | 'text' | 'list';
-  /** Shown in the ticket's stat strip, next to level and rank. */
-  stat?: string;
-  /** Shown as a chip on cards, for example "3 X-Suits". */
-  chip?: boolean;
-}
-export interface Game { id: string; name: string; prefix: string; ranks: string[]; fields: Field[] }
+import { z } from 'zod';
+import type { DB } from './db.js';
+import { ApiError, notFound } from './errors.js';
 
-export const GAMES: Game[] = [
-  {
-    id: 'bgmi', name: 'BGMI', prefix: 'BG',
-    ranks: ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Crown', 'Ace', 'Ace Master', 'Ace Dominator', 'Conqueror'],
-    fields: [
-      { key: 'mythics', label: 'Mythics', kind: 'number', stat: 'MYTHIC' },
-      { key: 'xsuits', label: 'X-Suits', kind: 'list', chip: true },
-      { key: 'guns', label: 'Upgraded guns', kind: 'list', chip: true },
-      { key: 'outfits', label: 'Outfits', kind: 'list' },
-      { key: 'vehicles', label: 'Vehicle skins', kind: 'list', chip: true },
-      { key: 'royalPasses', label: 'Royal Passes', kind: 'number' },
-      { key: 'uc', label: 'UC balance', kind: 'number' },
-      { key: 'popularity', label: 'Popularity', kind: 'text' },
-      { key: 'accountYear', label: 'Account since', kind: 'text' },
-    ],
-  },
-  {
-    id: 'freefire', name: 'Free Fire', prefix: 'FF',
-    ranks: ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Heroic', 'Master', 'Grandmaster'],
-    fields: [
-      { key: 'evoCount', label: 'Evo guns owned', kind: 'number', stat: 'EVO' },
-      { key: 'evoGuns', label: 'Evo guns', kind: 'list', chip: true },
-      { key: 'bundles', label: 'Rare bundles', kind: 'list', chip: true },
-      { key: 'emotes', label: 'Emotes', kind: 'list', chip: true },
-      { key: 'elitePasses', label: 'Elite Passes', kind: 'number' },
-      { key: 'prime', label: 'Prime level', kind: 'number' },
-      { key: 'diamonds', label: 'Diamonds', kind: 'number' },
-      { key: 'pets', label: 'Pets', kind: 'list' },
-      { key: 'accountYear', label: 'Account since', kind: 'text' },
-    ],
-  },
-];
-export const game = (id: string) => GAMES.find((g) => g.id === id);
+/**
+ * Games and their profile fields live in the database and are edited in the CMS. Cards, detail pages, filters and the
+ * CMS form are all built from the fields, so adding a game or a field needs no code and no app update.
+ */
+export const field = z.object({
+  key: z.string().regex(/^[a-z][A-Za-z0-9]{0,29}$/, 'Use letters and numbers, starting with a small letter'),
+  label: z.string().trim().min(1).max(30),
+  kind: z.enum(['number', 'text', 'list', 'choice', 'yesno']),
+  /** stat: big number on cards. chip: small tag on cards. award: medal. fact: detail page only. */
+  place: z.enum(['stat', 'chip', 'award', 'fact']).default('fact'),
+  options: z.array(z.string().trim().min(1).max(40)).max(40).default([]),
+  /** Lets people filter by it in the app. Works for number, choice and yesno. */
+  filter: z.boolean().default(false),
+}).refine((f) => f.kind !== 'choice' || f.options.length > 0, 'A choice needs options')
+  .refine((f) => f.place !== 'award' || f.kind === 'list', 'Awards must be a list')
+  .refine((f) => f.place !== 'chip' || f.kind === 'list' || f.kind === 'choice', 'Chips must be a list or a choice');
+export type Field = z.infer<typeof field>;
+
+export const gameInput = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]{1,19}$/, 'Use small letters, numbers and dashes'),
+  name: z.string().trim().min(1).max(30),
+  prefix: z.string().regex(/^[A-Z]{2,4}$/, 'Use 2 to 4 capital letters'),
+  active: z.boolean().default(true),
+  /** sale: people can buy. showcase: people can look, rank and compare, and nothing is sold. */
+  mode: z.enum(['sale', 'showcase']).default('showcase'),
+  /** Where the publisher says that selling is allowed. Sale mode cannot be saved without it. */
+  permission: z.string().trim().max(500).default(''),
+  ranks: z.array(z.string().trim().min(1).max(40)).max(40).default([]),
+  fields: z.array(field).max(40).default([]),
+}).refine((g) => g.mode === 'showcase' || g.permission.length >= 10, { path: ['permission'], message: 'Say where the publisher allows sales before you turn on selling' })
+  .refine((g) => new Set(g.fields.map((f) => f.key)).size === g.fields.length, { path: ['fields'], message: 'Each field key must be different' })
+  .refine((g) => g.fields.filter((f) => f.place === 'stat').length <= 2, { path: ['fields'], message: 'A card has room for 2 extra stats' });
+export type Game = z.infer<typeof gameInput>;
+
+interface GameRow { id: string; name: string; prefix: string; active: number; mode: Game['mode']; permission: string; ranks: string; fields: string }
+
+export class Games {
+  constructor(private db: DB) {}
+  private of = (r: GameRow): Game => ({ ...r, active: !!r.active, ranks: JSON.parse(r.ranks), fields: JSON.parse(r.fields) });
+  all(): Game[] { return (this.db.prepare('SELECT * FROM games ORDER BY sort, name').all() as GameRow[]).map(this.of); }
+  active() { return this.all().filter((g) => g.active); }
+  find(id: string): Game | undefined {
+    const r = this.db.prepare('SELECT * FROM games WHERE id = ?').get(id) as GameRow | undefined;
+    return r && this.of(r);
+  }
+  get(id: string): Game { const g = this.find(id); if (!g) throw notFound('Game'); return g; }
+
+  save(input: unknown, isNew: boolean): Game {
+    const g = gameInput.parse(input);
+    const old = this.find(g.id);
+    if (isNew && old) throw new ApiError(409, 'exists', 'A game with this id exists already.');
+    if (!isNew && !old) throw notFound('Game');
+    if (this.db.prepare('SELECT 1 FROM games WHERE prefix = ? AND id <> ?').get(g.prefix, g.id)) throw new ApiError(409, 'exists', 'Another game uses this prefix.');
+    const v = { ...g, active: g.active ? 1 : 0, ranks: JSON.stringify(g.ranks), fields: JSON.stringify(g.fields) };
+    this.db.prepare(`INSERT INTO games (id,name,prefix,active,mode,permission,ranks,fields,sort) VALUES (@id,@name,@prefix,@active,@mode,@permission,@ranks,@fields,(SELECT count(*) FROM games))
+      ON CONFLICT(id) DO UPDATE SET name=@name, prefix=@prefix, active=@active, mode=@mode, permission=@permission, ranks=@ranks, fields=@fields`).run(v);
+    return g;
+  }
+}
 
 export const OWNERSHIP = [
   { key: 'emailIncluded', label: 'Email access included' },

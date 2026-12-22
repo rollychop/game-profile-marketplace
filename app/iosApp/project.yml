@@ -1,8 +1,8 @@
-# On a Mac: brew install xcodegen, then run `xcodegen` in this folder and open Loadout.xcodeproj.
-name: Loadout
+# On a Mac: brew install xcodegen, then run `xcodegen` in this folder and open GameProfiles.xcodeproj.
+name: GameProfiles
 options: { bundleIdPrefix: com.rollychop, deploymentTarget: { iOS: "15.0" } }
 targets:
-  Loadout:
+  GameProfiles:
     type: application
     platform: iOS
     sources: [iosApp]
@@ -10,10 +10,10 @@ targets:
       path: iosApp/Info.plist
       properties:
         CADisableMinimumFrameDurationOnPhone: true
-        LoadoutApiUrl: ""
+        ApiUrl: ""
         LSApplicationQueriesSchemes: [https, upi]
         UILaunchScreen: {}
-        CFBundleURLTypes: [{ CFBundleURLSchemes: [loadout] }]
+        CFBundleURLTypes: [{ CFBundleURLSchemes: [gameprofiles] }]
     settings:
       base:
         ENABLE_USER_SCRIPT_SANDBOXING: NO

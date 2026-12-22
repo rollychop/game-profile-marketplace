@@ -20,7 +20,7 @@ small{color:#A9B2A8}h1{font-size:40px;margin:4px 0 24px}button,a.b{display:block
   app.get('/fake-gateway/:ref', async (r, reply) => {
     const p = find((r.params as { ref: string }).ref);
     reply.type('text/html').header('cache-control', 'no-store');
-    if (p.status === 'paid') return page(`<small>Test gateway</small><h1>Already paid</h1><a class="b p" href="loadout://order/${p.order_id}">Back to the app</a>`);
+    if (p.status === 'paid') return page(`<small>Test gateway</small><h1>Already paid</h1><a class="b p" href="gameprofiles://order/${p.order_id}">Back to the app</a>`);
     return page(`<small>Test gateway. No real money moves.</small><br><br><small>Order ${p.code}</small><h1>₹${p.amount.toLocaleString('en-IN')}</h1>
 <form method="post"><button class="p" name="result" value="paid">Pay</button><button name="result" value="failed">Make it fail</button></form>`);
   });
@@ -32,7 +32,7 @@ small{color:#A9B2A8}h1{font-size:40px;margin:4px 0 24px}button,a.b{display:block
     const body = JSON.stringify({ id: randomUUID(), ref, status, amount: p.amount });
     await app.inject({ method: 'POST', url: '/v1/payments/webhooks/fake', headers: { 'content-type': 'application/json', 'x-signature': fake.signBody(body) }, payload: body });
     reply.type('text/html');
-    return page(`<small>Order ${p.code}</small><h1>${status === 'paid' ? 'Paid' : 'Payment failed'}</h1><a class="b p" href="loadout://order/${p.order_id}">Back to the app</a>
+    return page(`<small>Order ${p.code}</small><h1>${status === 'paid' ? 'Paid' : 'Payment failed'}</h1><a class="b p" href="gameprofiles://order/${p.order_id}">Back to the app</a>
 ${status === 'failed' ? `<a class="b" href="/fake-gateway/${ref}">Try again</a>` : ''}`);
   });
 }

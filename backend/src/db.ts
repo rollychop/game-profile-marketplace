@@ -4,8 +4,10 @@ export type DB = Database.Database;
 
 const SCHEMA = `
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE games (id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL UNIQUE, active INTEGER NOT NULL, mode TEXT NOT NULL CHECK (mode IN ('sale','showcase')),
+  permission TEXT NOT NULL DEFAULT '', ranks TEXT NOT NULL, fields TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE listings (
-  id INTEGER PRIMARY KEY, code TEXT UNIQUE, game TEXT NOT NULL, title TEXT NOT NULL,
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE, game TEXT NOT NULL REFERENCES games(id), title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL CHECK (price > 0), mrp INTEGER,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','live','sold','archived')),
   level INTEGER NOT NULL DEFAULT 0, rank TEXT NOT NULL DEFAULT '', login_types TEXT NOT NULL DEFAULT '[]',
@@ -39,6 +41,10 @@ CREATE TABLE payments (
   updated_at INTEGER NOT NULL, UNIQUE (provider, ref));
 CREATE UNIQUE INDEX payments_utr ON payments(utr) WHERE utr IS NOT NULL AND status <> 'rejected';
 CREATE INDEX payments_order ON payments(order_id);
+CREATE TABLE events (id INTEGER PRIMARY KEY, title TEXT NOT NULL, game TEXT NOT NULL REFERENCES games(id), starts_at INTEGER NOT NULL, slots INTEGER NOT NULL,
+  format TEXT NOT NULL DEFAULT '', prize TEXT NOT NULL DEFAULT '', rules TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK (status IN ('draft','open','live','done','cancelled')),
+  results TEXT NOT NULL DEFAULT '[]', image TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE entries (event_id INTEGER NOT NULL REFERENCES events(id), user_id TEXT NOT NULL REFERENCES users(id), player TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (event_id, user_id));
 CREATE TABLE webhook_events (provider TEXT NOT NULL, event_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (provider, event_id));
 CREATE TABLE assignments (user_id TEXT NOT NULL, experiment TEXT NOT NULL, variant TEXT NOT NULL, PRIMARY KEY (user_id, experiment));
 CREATE TABLE inbox (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,

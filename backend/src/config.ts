@@ -40,7 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] 
     port,
     publicUrl: (env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/$/, ''),
     dataDir,
-    dbPath: env.DB_PATH || join(dataDir, 'loadout.db'),
+    dbPath: env.DB_PATH || join(dataDir, 'app.db'),
     secret,
     adminPassword,
     trustProxy: Number(env.TRUST_PROXY) || false,

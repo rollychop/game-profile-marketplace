@@ -43,3 +43,9 @@ dialog{border:0;border-radius:6px;padding:22px;width:min(460px,92vw)}dialog::bac
 .stack>*+*{margin-top:12px}
 @media(max-width:760px){.shell{display:block}nav{position:sticky;height:auto;flex-direction:row;overflow-x:auto;padding:8px;z-index:3}nav b{display:none}nav a,nav button{white-space:nowrap;margin:0;gap:6px}main{padding:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.phone{position:sticky;top:20px;border:1px solid var(--line);border-radius:18px;overflow:auto;max-height:86vh;background:#111}
+.code{font:13px/1.5 ui-monospace,Menlo,Consolas,monospace}
+input[type=color]{padding:4px;height:42px}input[type=range]{padding:0;border:0;accent-color:var(--ink)}
+@media(max-width:1000px){.split{grid-template-columns:1fr}.phone{position:static}}
+[hidden]{display:none!important}

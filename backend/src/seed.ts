@@ -1,6 +1,6 @@
 import { buildServices } from './app.js';
-import { artSvg } from './art.js';
-import { GAMES } from './catalog.js';
+import { artwork } from './art.js';
+import { eventInput } from './events.js';
 import { loadConfig } from './config.js';
 import { listingInput } from './listings.js';
 import { storeImage } from './media.js';
@@ -18,20 +18,36 @@ const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
 const some = <T>(from: T[], n: number) => [...from].sort(() => rnd() - 0.5).slice(0, n);
 
-// Invented item names, in the style of each game.
+// Two made-up games: one that allows sales and one that does not.
+const GAMES = [
+  { id: 'squad', name: 'Sample Squad', prefix: 'SQ', mode: 'sale', permission: 'Made-up game for testing. We own it and allow sales.',
+    ranks: ['Copper', 'Iron', 'Steel', 'Jade', 'Topaz', 'Opal', 'Comet', 'Nova', 'Zenith'],
+    fields: [
+      { key: 'rareItems', label: 'Rare', kind: 'number', place: 'stat', filter: true }, { key: 'suits', label: 'Suits', kind: 'list', place: 'chip' }, { key: 'skins', label: 'Gear skins', kind: 'list', place: 'chip' },
+      { key: 'awards', label: 'Awards', kind: 'list', place: 'award' }, { key: 'vehicles', label: 'Vehicles', kind: 'list' }, { key: 'coins', label: 'Coins', kind: 'number' },
+      { key: 'style', label: 'Play style', kind: 'choice', options: ['Scout', 'Support', 'Rusher'], filter: true }, { key: 'renamed', label: 'Has a rename card', kind: 'yesno', filter: true }, { key: 'since', label: 'Playing since', kind: 'text' },
+    ] },
+  { id: 'island', name: 'Sample Island', prefix: 'IS', mode: 'showcase', permission: '',
+    ranks: ['Drift', 'Shore', 'Reef', 'Tide', 'Lagoon', 'Storm', 'Summit', 'Beacon'],
+    fields: [
+      { key: 'wins', label: 'Wins', kind: 'number', place: 'stat', filter: true }, { key: 'bundles', label: 'Bundles', kind: 'list', place: 'chip' }, { key: 'pets', label: 'Pets', kind: 'list', place: 'chip' },
+      { key: 'awards', label: 'Awards', kind: 'list', place: 'award' }, { key: 'dances', label: 'Dances', kind: 'list' }, { key: 'region', label: 'Region', kind: 'choice', options: ['North', 'South', 'East', 'West'], filter: true }, { key: 'since', label: 'Playing since', kind: 'text' },
+    ] },
+];
+for (const g of GAMES) s.games.save(g, true);
+
 const pool = {
-  xsuits: ['Ember Monarch 4★', 'Tidecaller 3★', 'Ashen Regent 6★', 'Sunken King 2★', 'Storm Warden 5★'],
-  guns: ['M416 Frostline Lv 7', 'AKM Red Dune Lv 5', 'UMP45 Paper Crane Lv 4', 'AWM Night Tram Lv 6', 'SCAR-L Copper Rain Lv 3', 'Kar98k Old Harbour Lv 4', 'M762 Saffron Lv 5', 'DP-28 Junkyard Lv 2'],
-  outfits: ['Dust Courier', 'Rooftop Ronin', 'Glass Beekeeper', 'Monsoon Rider', 'Clay Sentinel', 'Paper Tiger', 'Night Porter', 'Brass Diver', 'Winter Scout'],
-  vehicles: ['Dacia Mango Taxi', 'Buggy Rustbird', 'UAZ Night Milk', 'Coupe Blue Ticket'],
-  evoGuns: ['AK47 Clay Dragon Lv 7', 'MP40 Tin Cobra Lv 6', 'M1014 Green Lantern Lv 5', 'SCAR Kite Lv 4', 'UMP Marigold Lv 7', 'M4A1 Stormglass Lv 3'],
-  bundles: ['Criminal Teal', 'Harbour Thief', 'Neon Farmer', 'Bone Drummer', 'Old School Hip Hop', 'Paper Samurai', 'Cobalt Monk'],
-  emotes: ['Chair Lean', 'Coin Flip', 'Slow Clap', 'Kite Dance', 'Tea Break', 'Flag Plant', 'Moon Step'],
-  pets: ['Otter', 'Falcon', 'Panda', 'Robo Cat', 'Mongoose'],
+  suits: ['Ember Monarch', 'Tidecaller', 'Ashen Regent', 'Sunken King', 'Storm Warden'],
+  skins: ['Frostline', 'Red Dune', 'Paper Crane', 'Night Tram', 'Copper Rain', 'Old Harbour', 'Saffron', 'Junkyard'],
+  vehicles: ['Mango Taxi', 'Rustbird', 'Night Milk Van', 'Blue Ticket Bus'],
+  bundles: ['Dust Courier', 'Harbour Thief', 'Neon Farmer', 'Bone Drummer', 'Paper Tiger', 'Cobalt Monk', 'Brass Diver'],
+  dances: ['Chair Lean', 'Coin Flip', 'Slow Clap', 'Kite Dance', 'Tea Break', 'Moon Step'],
+  pets: ['Otter', 'Falcon', 'Panda', 'Tin Cat', 'Mongoose'],
+  awards: ['Season 3 finalist', 'Top 100 in July', '50 win streak', 'Team captain', 'Founder badge', 'City cup winner'],
 };
-const titles = {
-  bgmi: ['Conqueror push ID with maxed M416', 'Old season outfits, clean login', 'X-Suit starter for ranked squads', 'Sniper loadout with AWM Lv 6', 'Budget Crown ID, full email access', 'Collector ID with five X-Suits', 'Ace ID for daily scrims', 'Classic Season 3 outfits', 'Low price, high level, few skins', 'Vehicle skin collection', 'TDM ready with M762 Lv 5', 'Duo partner ID, Ace Master'],
-  freefire: ['Evo MP40 and rare bundles', 'Heroic ID with old Elite Passes', 'Grandmaster push, two maxed evos', 'Emote collector, 40 plus emotes', 'Budget Diamond rank ID', 'Season 2 bundle, untouched login', 'Shotgun main with M1014 Lv 5', 'Prime 8 collector ID', 'First ID for new players', 'Clash Squad Master ID', 'Pets and bundles, clean history', 'All-round ID, pets and bundles'],
+const titles: Record<string, string[]> = {
+  squad: ['Zenith push with every suit', 'Early seasons, clean login', 'First suit for ranked squads', 'Long range specialist', 'Low budget, full email access', 'Collector with five suits', 'Daily scrim profile', 'Season 3 originals', 'High level, few skins', 'Every vehicle skin', 'Close range specialist', 'Duo partner, Comet rank'],
+  island: ['Rare bundles and tall wins', 'Storm rank veteran', 'Beacon push, two maxed bundles', 'Dance collector', 'Quiet starter island', 'Season 2 bundle, untouched', 'Reef rank regular', 'The big collector', 'First steps', 'Team captain profile', 'Pets and bundles', 'A bit of everything'],
 };
 
 let n = 0;
@@ -42,22 +58,28 @@ for (let i = 0; i < 12; i++) {
     const price = [int(4, 9) * 100 + 99, int(12, 48) * 100 + 99, int(55, 140) * 100 + 99, int(180, 420) * 100 + 99][tier]!;
     const rank = g.ranks[Math.min(g.ranks.length - 1, 3 + tier * 2 + int(0, 1))]!;
     const level = int(32 + tier * 10, 48 + tier * 11);
-    const title = titles[g.id as 'bgmi' | 'freefire'][i]!;
-    const attrs = g.id === 'bgmi'
-      ? { mythics: tier * int(6, 30), xsuits: some(pool.xsuits, Math.min(5, tier + (i === 5 ? 2 : 0))), guns: some(pool.guns, 1 + tier * 2), outfits: some(pool.outfits, 3 + tier * 2), vehicles: some(pool.vehicles, tier), royalPasses: tier * 5 + int(0, 4), uc: int(0, 40) * 15, accountYear: String(int(2020, 2024)) }
-      : { evoCount: 1 + tier * 2, evoGuns: some(pool.evoGuns, 1 + tier), bundles: some(pool.bundles, 2 + tier), emotes: some(pool.emotes, 2 + tier), elitePasses: tier * 6 + int(0, 5), prime: Math.min(8, 1 + tier * 2), diamonds: int(0, 90) * 10, pets: some(pool.pets, 1 + tier), accountYear: String(int(2018, 2024)) };
-    const items = Object.values(attrs).flatMap((v) => (Array.isArray(v) ? v : []));
-    const { default: sharp } = await import('sharp');
-    const images = await Promise.all(Array.from({ length: 2 + (seed % 3) }, async (_, view) => storeImage(cfg.dataDir, await sharp(Buffer.from(artSvg({ seed, title, level, rank, items, view }))).png().toBuffer())));
+    const title = titles[g.id]![i]!;
+    const common = { awards: some(pool.awards, tier), since: String(int(2019, 2025)) };
+    const attrs = g.id === 'squad'
+      ? { ...common, rareItems: tier * int(6, 30), suits: some(pool.suits, Math.min(5, tier + (i === 5 ? 2 : 0))), skins: some(pool.skins, 1 + tier * 2), vehicles: some(pool.vehicles, tier), coins: int(0, 40) * 15, style: some(['Scout', 'Support', 'Rusher'], 1)[0]!, renamed: rnd() > 0.5 }
+      : { ...common, wins: int(20, 90) * (tier + 1), bundles: some(pool.bundles, 2 + tier), dances: some(pool.dances, 2 + tier), pets: some(pool.pets, 1 + tier), region: some(['North', 'South', 'East', 'West'], 1)[0]! };
+    const images = await Promise.all(Array.from({ length: 2 + (seed % 2) }, async (_, view) => storeImage(cfg.dataDir, await artwork({ seed, level, tier: (g.ranks.indexOf(rank) + 1) / g.ranks.length, view }))));
     const a = () => (rnd() > 0.35 ? 'yes' : rnd() > 0.5 ? 'unknown' : 'no') as 'yes' | 'no' | 'unknown';
     s.listings.save(listingInput.parse({
-      game: g.id, title, price, mrp: rnd() > 0.6 ? Math.round((price * 1.25) / 100) * 100 + 99 : null, status: i === 8 ? 'sold' : 'live', level, rank,
-      description: 'Dummy listing for testing. All items and numbers here are made up.', loginTypes: some(g.id === 'bgmi' ? ['X (Twitter)', 'Google', 'Facebook', 'Play Games'] : ['Google', 'Facebook', 'VK'], int(1, 2)),
+      game: g.id, title, price, mrp: rnd() > 0.6 ? Math.round((price * 1.25) / 100) * 100 + 99 : null, status: i === 8 && g.mode === 'sale' ? 'sold' : 'live', level, rank,
+      description: 'Dummy profile for testing. All items and numbers here are made up.', loginTypes: g.mode === 'sale' ? some(['Email', 'Phone', 'Social account', 'Game ID'], int(1, 2)) : [],
       attrs, ownership: { emailIncluded: a(), singleLogin: a(), firstOwner: a(), noBans: 'yes' }, images, featured: tier >= 2 && i !== 8, checked: rnd() > 0.25,
     }), undefined, Date.now() - (24 - seed) * 5 * 3_600_000);
   }
 }
+// Counted from 8 in the evening, India time.
+const hour = 3_600_000, at = Math.floor(Date.now() / (24 * hour)) * 24 * hour + 14.5 * hour;
+for (const e of [
+  { title: 'Friday night squads', game: 'squad', startsAt: at + 48 * hour, slots: 64, format: 'Squads of 4', prize: 'Winner badge', status: 'open' },
+  { title: 'Island sprint', game: 'island', startsAt: at + 96 * hour, slots: 32, format: 'Solo', prize: 'Winner badge', status: 'open' },
+  { title: 'Lagoon cup', game: 'island', startsAt: at - 48 * hour, slots: 32, format: 'Duos', prize: 'Winner badge', status: 'done', results: [{ player: 'Kite', score: '42' }, { player: 'Marigold', score: '39' }, { player: 'Otter', score: '31' }] },
+]) s.events.save(eventInput.parse({ rules: 'Free to enter. Be ready 15 minutes before the start. One entry per person.', ...e }));
 const pay = s.settings.get('payments');
-s.settings.set('payments', { ...pay, upi: { ...pay.upi, payeeName: 'Loadout Test', vpa: 'test@example' } });
+s.settings.set('payments', { ...pay, upi: { ...pay.upi, payeeName: 'Test Payee', vpa: 'test@example' } });
 console.log(`Added ${n} listings.`);
 s.db.close();

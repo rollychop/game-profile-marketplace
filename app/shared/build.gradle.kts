@@ -10,7 +10,7 @@ plugins {
 
 kotlin {
     androidLibrary {
-        namespace = "com.rollychop.loadout.shared"
+        namespace = "com.rollychop.profiles.shared"
         compileSdk { version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = 1 } }
         minSdk = libs.versions.minSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
@@ -40,12 +40,13 @@ kotlin {
     }
 }
 
-compose.resources { packageOfResClass = "com.rollychop.loadout.shared" }
+compose.resources { packageOfResClass = "com.rollychop.profiles.shared" }
 
 tasks.withType<Test>().configureEach {
     // -Pshots=/some/folder writes the screens there as PNG files.
     providers.gradleProperty("shots").orNull?.let { systemProperty("shots", it); outputs.upToDateWhen { false } }
     systemProperty("java.awt.headless", "true")
-    maxHeapSize = "2g"
+    maxHeapSize = "1500m"
     setForkEvery(1)
+    maxParallelForks = 2
 }

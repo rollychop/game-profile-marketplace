@@ -9,11 +9,13 @@ import { listingInput } from '../src/listings.js';
 import type { Channel, Outgoing } from '../src/notifications/channels.js';
 
 let s: Services, app: FastifyInstance, sent: Outgoing[], pushFails: boolean;
+const GAME = { id: 'squad', name: 'Sample Squad', prefix: 'SQ', mode: 'sale', permission: 'We own this test game.', ranks: ['Iron', 'Jade'], fields: [
+  { key: 'rare', label: 'Rare', kind: 'number', place: 'stat', filter: true }, { key: 'skins', label: 'Skins', kind: 'list', place: 'chip' }, { key: 'style', label: 'Style', kind: 'choice', options: ['Scout', 'Rusher'], filter: true }, { key: 'awards', label: 'Awards', kind: 'list', place: 'award' }] };
 const J = (r: { json(): unknown }) => r.json() as any;
 
 function listing(over: Record<string, unknown> = {}) {
   return s.listings.save(listingInput.parse({
-    game: 'bgmi', title: 'Test ID', price: 4499, status: 'live', level: 60, rank: 'Ace', loginTypes: ['Google'], attrs: { mythics: 12, guns: ['M416 Lv 5'] },
+    game: 'squad', title: 'Test ID', price: 4499, status: 'live', level: 60, rank: 'Jade', loginTypes: ['Email'], attrs: { rare: 12, skins: ['Frostline'], style: 'Scout' },
     ownership: {}, images: [{ id: 'a'.repeat(32), w: 1600, h: 720 }], ...over,
   }));
 }
@@ -36,27 +38,28 @@ const status = (id: string) => (s.db.prepare('SELECT status FROM orders WHERE id
 const code = (r: any) => J(r).error;
 
 beforeEach(async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'loadout-'));
+  const dir = mkdtempSync(join(tmpdir(), 'profiles-'));
   sent = []; pushFails = false;
   const push: Channel = { id: 'push', configured: () => true, send: async (m) => { if (pushFails) throw new Error('down'); sent.push(m); } };
   s = buildServices(loadConfig({ NODE_ENV: 'development', DATA_DIR: dir, DB_PATH: ':memory:' }), [push]);
+  s.games.save(GAME, true);
   app = await buildApp(s);
 });
 
 describe('browse', () => {
   it('filters, sorts and hides drafts', async () => {
-    listing(); listing({ price: 900, rank: 'Gold', title: 'Cheap 100% ID' }); listing({ status: 'draft' }); listing({ status: 'sold', price: 100 });
+    listing(); listing({ price: 900, rank: 'Iron', title: 'Cheap 100% ID' }); listing({ status: 'draft' }); listing({ status: 'sold', price: 100 });
     const get = async (q: string) => J(await app.inject(`/v1/listings?${q}`));
     expect((await get('')).total).toBe(3);
     expect((await get('hideSold=true&sort=price_asc')).items.map((i: any) => i.price)).toEqual([900, 4499]);
-    expect((await get('rank=Gold&maxPrice=1000')).total).toBe(1);
+    expect((await get('rank=Iron&maxPrice=1000')).total).toBe(1);
     expect((await get('q=100%25')).total).toBe(1);
-    expect((await get('q=m416+ace')).total).toBe(2);
-    expect((await get('login=Facebook')).total).toBe(0);
+    expect((await get('q=frostline+jade')).total).toBe(2);
+    expect((await get('login=Phone')).total).toBe(0);
   });
   it('serves the home layout and skips empty and switched-off parts', async () => {
     let home = J(await app.inject('/v1/home'));
-    expect(home.sections.map((x: any) => x.type)).toEqual(['hero', 'game_switch', 'budget_chips', 'notice']);
+    expect(home.sections.map((x: any) => x.type)).toEqual(['hero', 'game_switch', 'blocks']);
     listing({ featured: true });
     home = J(await app.inject('/v1/home'));
     expect(home.sections.find((x: any) => x.id === 'picks').items).toHaveLength(1);
@@ -86,7 +89,7 @@ describe('hosted payment', () => {
     await gateway(o);
     expect(status(o.id)).toBe('paid');
     expect(code(await buy(other, id))).toBe('sold');
-    s.orders.deliver(o.id, { loginType: 'Google', username: 'u', password: 'hunter2-secret', notes: '' });
+    s.orders.deliver(o.id, { loginType: 'Email', username: 'u', password: 'hunter2-secret', notes: '' });
     const reveal = (h: any) => app.inject({ method: 'POST', url: `/v1/orders/${o.id}/reveal`, headers: h });
     expect((await reveal(other)).statusCode).toBe(404);
     expect(J(await reveal(me)).password).toBe('hunter2-secret');
@@ -260,16 +263,107 @@ describe('CMS access', () => {
     expect((await app.inject('/admin/api/orders')).statusCode).toBe(401);
     const login = (h: any) => app.inject({ method: 'POST', url: '/admin/api/login', headers: h, payload: { password: 'admin' } });
     expect((await login({})).statusCode).toBe(403);
-    const r = await login({ 'x-loadout-admin': '1' });
+    const r = await login({ 'x-cms': '1' });
     const cookie = String(r.headers['set-cookie']).split(';')[0]!;
     expect((await app.inject({ url: '/admin/api/orders', headers: { cookie } })).statusCode).toBe(200);
     const user = await signIn('a@example.com');
-    expect((await app.inject({ url: '/admin/api/orders', headers: { cookie: `loadout_admin=${user.authorization.slice(7)}` } })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/admin/api/orders', headers: { cookie: `cms_session=${user.authorization.slice(7)}` } })).statusCode).toBe(401);
   });
   it('will not take a held listing off sale', async () => {
     only('fake');
     const id = listing();
     await buy(await signIn('a@example.com'), id);
     expect(() => listing.call(null, {}) && s.listings.save(listingInput.parse({ ...s.listings.adminGet(id), images: [{ id: 'a'.repeat(32), w: 1, h: 1 }], status: 'archived' }), id)).toThrow(/holding/);
+  });
+});
+
+describe('games and fields', () => {
+  const cookie = async () => String((await app.inject({ method: 'POST', url: '/admin/api/login', headers: { 'x-cms': '1' }, payload: { password: 'admin' } })).headers['set-cookie']).split(';')[0]!;
+  const flip = async (over: object) => app.inject({ method: 'PUT', url: '/admin/api/games/squad', headers: { cookie: await cookie(), 'x-cms': '1' }, payload: { ...GAME, ...over } });
+  it('sells only with a permission note, and never sells showcase profiles', async () => {
+    expect((await flip({ permission: '' })).statusCode).toBe(400);
+    expect((await flip({ mode: 'showcase' })).statusCode).toBe(200);
+    const id = listing({ loginTypes: [] });
+    expect(J(await app.inject(`/v1/listings/${id}`))).toMatchObject({ forSale: false, ownership: [] });
+    expect(code(await buy(await signIn('a@example.com'), id))).toBe('not_for_sale');
+  });
+  it('stops unpaid orders, returns late money and honours sent payments when selling ends', async () => {
+    only('upi_manual');
+    const utr = (h: any, id: string, v: string) => app.inject({ method: 'POST', url: `/v1/orders/${id}/utr`, headers: h, payload: { utr: v } });
+    const [a, b] = [await signIn('a@example.com'), await signIn('b@example.com')];
+    const o1 = J(await buy(a, listing())); const o2 = J(await buy(b, listing()));
+    await utr(b, o2.id, '123456789012');
+    expect(J(await flip({ mode: 'showcase' })).cancelled).toBe(1);
+    expect(status(o1.id)).toBe('cancelled');
+    await utr(a, o1.id, '123456789013');
+    s.orders.approve(o1.id, '123456789013', 4499); s.orders.approve(o2.id, '123456789012', 4499);
+    expect([status(o1.id), status(o2.id)]).toEqual(['refund_due', 'paid']);
+  });
+  it('filters by fields and survives a field that changed or left', async () => {
+    const id = listing();
+    const total = async (f: string) => J(await app.inject(`/v1/listings?game=squad&f=${f}`)).total;
+    expect([await total('rare:10'), await total('rare:13'), await total('style:Scout'), await total('style:Rusher'), await total("x')--:1")]).toEqual([1, 0, 1, 0, 1]);
+    s.games.save({ ...GAME, fields: [{ key: 'rare', label: 'Rare', kind: 'text' }] }, false);
+    expect(J(await app.inject(`/v1/listings/${id}`)).facts).toEqual([]);
+    s.listings.save(listingInput.parse({ ...s.listings.adminGet(id), attrs: {}, images: [{ id: 'a'.repeat(32), w: 1, h: 1 }] }), id);
+    s.games.save(GAME, false);
+    expect(J(await app.inject(`/v1/listings/${id}`)).chips).toContain('Frostline');
+  });
+  it('hides a game that is switched off', async () => {
+    const id = listing(); s.games.save({ ...GAME, active: false }, false);
+    expect((await app.inject(`/v1/listings/${id}`)).statusCode).toBe(404);
+    expect(J(await app.inject('/v1/listings')).total).toBe(0);
+  });
+});
+
+describe('repeats after a lost reply', () => {
+  it('does not count the same UTR twice', async () => {
+    only('upi_manual');
+    const a = await signIn('a@example.com'); const o = J(await buy(a, listing()));
+    const utr = () => app.inject({ method: 'POST', url: `/v1/orders/${o.id}/utr`, headers: a, payload: { utr: '123456789012' } });
+    await utr(); s.orders.reject(o.id, 'Not there.');
+    expect(J(await utr()).status).toBe('reserved');
+  });
+  it('joins once, fills up, and answers a late repeat', async () => {
+    const e = { title: 'Cup', game: 'squad', startsAt: Date.now() + 1e6, slots: 2, format: '', prize: '', rules: '', status: 'open' as const, image: null, results: [] };
+    const id = s.events.save(e);
+    const heads: Record<string, any> = {};
+    const go = async (who: string, what = 'join') => app.inject({ method: 'POST', url: `/v1/events/${id}/${what}`, headers: (heads[who] ??= await signIn(who)), payload: { player: 'Kite' } });
+    await go('a@example.com'); await go('a@example.com');
+    expect(J(await go('b@example.com')).joined).toBe(2);
+    expect(code(await go('c@example.com'))).toBe('full');
+    s.events.save({ ...e, status: 'live' }, id);
+    expect(J(await go('a@example.com')).player).toBe('Kite');
+    expect((await go('c@example.com', 'leave')).statusCode).toBe(200);
+    expect(code(await go('a@example.com', 'leave'))).toBe('closed');
+  });
+  it('marks only seen messages as read', async () => {
+    const h = await signIn('a@example.com'); const id = (s.db.prepare('SELECT id FROM users').get() as any).id;
+    s.notifications.notify(id, 'refunded', { order: 'A' }, null); s.notifications.notify(id, 'refunded', { order: 'B' }, null);
+    const { items } = J(await app.inject({ url: '/v1/notifications', headers: h }));
+    await app.inject({ method: 'POST', url: '/v1/notifications/read', headers: h, payload: { upTo: items[1].id } });
+    expect(J(await app.inject({ url: '/v1/notifications', headers: h })).unread).toBe(1);
+  });
+});
+
+describe('look and server-driven screens', () => {
+  it('refuses colours nobody can read', () => {
+    const t = s.settings.get('theme');
+    expect(() => s.settings.set('theme', { ...t, colors: { ...t.colors, text: '#202020' } })).toThrow(/hard to read/);
+  });
+  it('fills a screen, or hands over to the native one', async () => {
+    const id = listing();
+    expect((await app.inject(`/v1/screens/listing?listing=${id}`)).statusCode).toBe(204);
+    const all = s.settings.get('screens');
+    s.settings.set('screens', { ...all, listing: { ...all.listing!, enabled: true, share: 100 }, bad: { title: '', enabled: true, share: 100, root: { type: 'each', items: 'games', children: [] } } });
+    const body = (await app.inject(`/v1/screens/listing?listing=${id}`)).body;
+    expect(body).toContain('₹4,499'); expect(body).not.toContain('{{');
+    expect((await app.inject('/v1/screens/bad')).statusCode).toBe(204);
+    expect((await app.inject('/v1/screens/constructor')).statusCode).toBe(204);
+    expect(J(await app.inject('/v1/screens/about')).root.children[2].children[0].children[1].text).toBe('1 profiles');
+  });
+  it('refuses screens that are too deep', () => {
+    let root: any = { type: 'text', text: 'x' }; for (let i = 0; i < 14; i++) root = { type: 'column', children: [root] };
+    expect(() => s.settings.set('screens', { deep: { title: '', enabled: true, share: 100, root } })).toThrow(/12 levels/);
   });
 });

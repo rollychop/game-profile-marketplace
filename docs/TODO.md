@@ -1,11 +1,9 @@
 # TODO
-- [x] Research and critique
-- [x] Design system and plan
-- [x] Backend: listings, home sections, OTP, orders, payments, notifications, dummy data, tests
-- [x] CMS
-- [x] Backend review and fixes
-- [ ] KMP app: kit, data, screens
-- [ ] App review and fixes
-- [ ] Screenshot tests (360x640, 412x915, 200% text)
-- [ ] Release APK
-- [ ] Later: iOS build, real gateway, Firebase file, ads, legal review
+- [x] Research, critique, design, plan with check
+- [x] Backend and CMS: games, fields, look, tournaments, screens, orders, payments, notifications
+- [x] App: browse, showcase, buying, orders, tournaments, offline, server-driven screens
+- [x] First app review: 18 fixes
+- [ ] Review of the new work, then fixes
+- [ ] Run on a real phone or emulator
+- [ ] Legal: publisher permission per game, tournaments, payments, terms, privacy
+- [ ] Later: name and brand, iOS build on a Mac, real gateway, Firebase file, ads, iOS Keychain

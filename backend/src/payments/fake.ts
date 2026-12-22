@@ -3,7 +3,7 @@ import { safeEqual, sign, token } from '../crypto.js';
 import { ApiError } from '../errors.js';
 import type { PaymentProvider } from './types.js';
 
-/** Stands in for Razorpay or PhonePe: a hosted page plus a signed webhook. Never available in production. */
+/** Stands in for a real gateway: a hosted page plus a signed webhook. Never available in production. */
 export class FakeGateway implements PaymentProvider {
   readonly id = 'fake';
   readonly label = 'Test gateway';

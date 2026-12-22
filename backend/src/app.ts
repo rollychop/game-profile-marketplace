@@ -6,6 +6,8 @@ import Fastify, { type FastifyError } from 'fastify';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
+import { Games } from './catalog.js';
+import { Events } from './events.js';
 import { Auth } from './auth.js';
 import type { Config } from './config.js';
 import { openDb } from './db.js';
@@ -26,14 +28,16 @@ export function buildServices(cfg: Config, channels: Channel[] = buildChannels(c
   const db = openDb(cfg.dbPath);
   const settings = new Settings(db);
   const mediaUrl = (id: string, size: 'thumb' | 'full') => `${cfg.publicUrl}/media/${id}-${size}.webp`;
-  const listings = new Listings(db, mediaUrl);
+  const games = new Games(db);
+  const listings = new Listings(db, games, mediaUrl);
   const notifications = new Notifications(db, settings, channels);
   // Register a real gateway here. Everything else, including the A/B split and the CMS, picks it up.
   const fake = new FakeGateway(cfg);
   const payments = new Payments(db, settings, [fake, new UpiManual(settings)]);
   const auth = new Auth(db, cfg, notifications);
+  const events = new Events(db, games, notifications, mediaUrl);
   const orders = new Orders(db, cfg, settings, listings, payments, notifications);
-  return { cfg, db, settings, mediaUrl, listings, notifications, payments, auth, orders, fake };
+  return { cfg, db, settings, mediaUrl, games, events, listings, notifications, payments, auth, orders, fake };
 }
 export type Services = ReturnType<typeof buildServices>;
 

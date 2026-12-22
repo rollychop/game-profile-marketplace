@@ -1,9 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { GAMES } from '../catalog.js';
 import type { Services } from '../app.js';
 import { ApiError } from '../errors.js';
-import { buildHome } from '../home.js';
+import { buildConfig, buildHome, buildScreen } from '../home.js';
 import { listingQuery } from '../listings.js';
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -12,20 +11,28 @@ const orderParam = z.object({ id: z.uuid() });
 export async function publicRoutes(app: FastifyInstance, { s }: { s: Services }) {
   const bearer = (r: FastifyRequest) => /^Bearer (\S+)$/.exec(r.headers.authorization ?? '')?.[1];
   const user = (r: FastifyRequest) => s.auth.user(bearer(r));
+  const installOf = (r: FastifyRequest) => String(r.headers['x-install'] ?? r.ip).slice(0, 64);
   const tight = (max: number) => ({ config: { rateLimit: { max, timeWindow: '1 minute' } } });
 
-  app.get('/config', async () => {
-    const g = s.settings.get('general');
-    return {
-      games: GAMES.map(({ id, name, ranks }) => ({ id, name, ranks })),
-      loginTypes: g.loginTypes, supportUrl: g.supportUrl, handoverHours: g.handoverHours, minAppVersion: g.minAppVersion, adsEnabled: g.adsEnabled,
-    };
-  });
-  app.get('/home', async () => buildHome(s.settings, s.listings));
+  app.get('/config', async (r) => buildConfig(s, installOf(r)));
+  app.get('/home', async () => buildHome(s.settings, s.listings, s.events));
   app.get('/listings', async (r) => s.listings.search(listingQuery.parse(r.query)));
   app.get('/listings/:id', async (r) => s.listings.detail(idParam.parse(r.params).id));
 
   const byIp = (max: number) => ({ config: { rateLimit: { max, timeWindow: '1 minute', keyGenerator: (r: FastifyRequest) => r.ip } } });
+
+  /** A server-driven screen, or 204 when this phone should show its native one. */
+  app.get('/screens/:name', async (r, reply) => {
+    const { name } = z.object({ name: z.string().max(30) }).parse(r.params);
+    const q = z.object({ listing: z.coerce.number().int().positive().optional() }).parse(r.query);
+    return buildScreen(s, name, q.listing, installOf(r)) ?? reply.status(204).send();
+  });
+
+  app.get('/events', async (r) => ({ items: s.events.list(false, s.auth.peek(bearer(r))) }));
+  app.get('/events/:id', async (r) => s.events.get(idParam.parse(r.params).id, s.auth.peek(bearer(r))));
+  app.post('/events/:id/join', tight(10), async (r) => s.events.join(idParam.parse(r.params).id, user(r), z.object({ player: z.string().trim().min(2).max(30) }).parse(r.body).player));
+  app.post('/events/:id/leave', tight(10), async (r) => s.events.leave(idParam.parse(r.params).id, user(r)));
+
   app.post('/auth/code', byIp(6), async (r) => s.auth.request(z.object({ identifier: z.string().max(120) }).parse(r.body).identifier));
   app.post('/auth/verify', byIp(12), async (r) => {
     const b = z.object({ identifier: z.string().max(120), code: z.string().regex(/^\d{6}$/) }).parse(r.body);
@@ -73,7 +80,9 @@ export async function publicRoutes(app: FastifyInstance, { s }: { s: Services })
     return { items, unread: n };
   });
   app.post('/notifications/read', async (r) => {
-    s.db.prepare('UPDATE inbox SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(Date.now(), user(r));
+    // Only what the person had on screen: the request can arrive late, after newer messages.
+    const { upTo } = z.object({ upTo: z.number().int().positive() }).parse(r.body);
+    s.db.prepare('UPDATE inbox SET read_at = ? WHERE user_id = ? AND id <= ? AND read_at IS NULL').run(Date.now(), user(r), upTo);
     return { ok: true };
   });
 

@@ -54,6 +54,16 @@ export class Orders {
   private payment(orderId: string) {
     return this.db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC, rowid DESC').get(orderId) as Payment;
   }
+  private forSale(o: Order) { return this.listings.cardById(o.listing_id).forSale; }
+
+  /** A game left sale mode: nobody may start paying now. Payments already sent for checking are still honoured. */
+  stopSales(game: string) {
+    const open = this.db.prepare("SELECT o.* FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.status = 'reserved' AND l.game = ?").all(game) as Order[];
+    const reason = 'Profiles from this game can no longer be bought here. If you paid already, you will get your money back.';
+    this.db.transaction(() => { for (const o of open) { this.move(o, 'cancelled', 'system', reason); this.tell(o, 'order_cancelled', { reason }); } })();
+    return open.length;
+  }
+
   private listingFree(o: Order) {
     const l = this.db.prepare('SELECT status FROM listings WHERE id = ?').get(o.listing_id) as { status: string };
     const other = this.db.prepare('SELECT 1 FROM orders WHERE listing_id = ? AND holds = 1 AND id <> ?').get(o.listing_id, o.id);
@@ -89,13 +99,14 @@ export class Orders {
     if (open) throw new ApiError(409, 'open_order', open.status === 'submitted' ? 'We are still checking your last payment. You can buy another one after that.' : 'You already have an unpaid order. Pay for it or cancel it first.', { orderId: open.id });
 
     const id = randomUUID();
-    const code = `LD-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const code = `OR-${randomBytes(4).toString('hex').toUpperCase()}`;
     const { provider, experiment, variant } = this.payments.assign(userId);
     const now = Date.now();
     const expiresAt = now + provider.holdMinutes * 60_000;
     const amount = this.db.transaction(() => {
       const l = this.db.prepare('SELECT price, status FROM listings WHERE id = ?').get(input.listingId) as { price: number; status: string } | undefined;
       if (!l || (l.status !== 'live' && l.status !== 'sold')) throw notFound('Listing');
+      if (!this.listings.cardById(input.listingId).forSale) throw new ApiError(409, 'not_for_sale', 'This profile is only here to look at. It is not for sale.');
       if (l.status === 'sold') throw new ApiError(409, 'sold', 'Someone else bought this one. You were not charged.');
       if (l.price !== input.expectedPrice) throw new ApiError(409, 'price_changed', 'The price has changed. Please check it again.', { price: l.price });
       try {
@@ -145,6 +156,7 @@ export class Orders {
   /** Money is confirmed. It either buys the profile or goes back. */
   private settle(o: Order, received: number, actor: string) {
     if (received !== o.amount) return this.refundDue(o, actor, `We received ₹${received} instead of ₹${o.amount}, so we are returning it.`);
+    if (!o.holds && !this.forSale(o)) return this.refundDue(o, actor, 'Profiles from this game can no longer be bought here, so we are returning your money.');
     if (!this.listingFree(o)) return this.refundDue(o, actor, 'This profile sold before your payment arrived.');
     this.move(o, 'paid', actor);
     this.tell(o, 'order_paid');
@@ -164,9 +176,10 @@ export class Orders {
       const o = this.own(id, userId);
       if (this.payments.get(o.provider).kind !== 'manual') throw new ApiError(409, 'bad_state', 'This order does not use a UTR.');
       const p = this.payment(o.id);
-      if (o.status === 'submitted' && p.utr === utr) return this.view(o);
+      // The phone may send the same UTR again after a lost reply. That must never count as a second try.
+      if (this.db.prepare('SELECT 1 FROM payments WHERE order_id = ? AND utr = ?').get(o.id, utr)) return this.view(o);
       if (o.status !== 'reserved' && !this.lateUtrOk(o)) throw new ApiError(409, 'too_late', 'This order can no longer take a UTR. Please contact support.');
-      const free = this.listingFree(o) && !this.openOrder(userId, o.id);
+      const free = this.listingFree(o) && (!!o.holds || this.forSale(o)) && !this.openOrder(userId, o.id);
       this.move(o, 'submitted', 'buyer', '', { holds: free });
       const now = Date.now();
       try {
@@ -283,7 +296,7 @@ export class Orders {
       this.db.prepare("UPDATE payments SET status='rejected', updated_at=? WHERE id=?").run(Date.now(), this.payment(id).id);
       this.db.prepare('UPDATE orders SET rejections = rejections + 1 WHERE id = ?').run(id);
       const busy = this.openOrder(o.user_id, id);
-      if (o.rejections > 0 || !o.holds || busy) {
+      if (o.rejections > 0 || !o.holds || busy || !this.forSale(o)) {
         this.move(o, 'cancelled', 'admin', reason);
         this.tell(o, 'order_cancelled', { reason });
       } else {
