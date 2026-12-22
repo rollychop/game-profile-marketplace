@@ -134,7 +134,7 @@ private fun Gallery(g: AppGraph, r: Route.Listing, card: Card, pages: List<Pictu
     Box(Modifier.fillMaxWidth().background(Ink.surface).statusBarsPadding()) {
         val ratio = card.image?.let { it.w.toFloat() / it.h }?.coerceIn(1.3f, 2.3f) ?: 1.78f
         HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio)) { i ->
-            Photo(pages.getOrNull(i)?.url ?: card.thumb, "Picture ${i + 1} of ${pages.size}", (if (i == 0) Modifier.shared("${r.from}-${r.id}") else Modifier).fillMaxSize().tap("Zoom", Role.Image, depth = 1f) { onZoom(i) }, ContentScale.Fit)
+            Photo(pages.getOrNull(i)?.url ?: card.thumb, "Picture ${i + 1} of ${pages.size}", (if (i == 0) Modifier.shared("${r.from}-${r.id}") else Modifier).fillMaxSize().tap("Zoom", Role.Image, depth = 1f) { onZoom(i) }, ContentScale.Fit, until = card.thumb.takeIf { i == 0 })
         }
         Text("${pager.currentPage + 1}/${pages.size.coerceAtLeast(1)}", type.label, Ink.onScrim, Modifier.align(Alignment.BottomEnd).padding(10.dp).background(Ink.scrim, Corner).padding(horizontal = 8.dp, vertical = 4.dp))
         Box(Modifier.padding(6.dp).background(Ink.scrim, Corner)) { IconBtn(Icons.back, "Back", tint = Ink.onScrim, onClick = g::back) }

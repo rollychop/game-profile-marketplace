@@ -116,8 +116,7 @@ fun PayScreen(g: AppGraph, id: String) {
     val listed = g.orders.data?.find { it.id == id }
     val status = listed?.status?.takeIf { it != "reserved" } ?: o?.status
     val waiting = g.outbox.find(g.userId, id, "utr")
-    // Kept here, so it survives when the page fills in around it.
-    val utr = rememberSaveable { mutableStateOf("") }
+    val utr = utrDraft(g, id)
     LaunchedEffect(status) {
         when (status) {
             null, "reserved" -> Unit
@@ -210,8 +209,17 @@ private fun UpiPay(g: AppGraph, p: PayAction.Upi, utr: MutableState<String>, sub
     Panel(gap = 14.dp) { Text("2. Tell us the UTR", type.strong); UtrForm(p.reviewHours, utr, submit) }
 }
 
+/** Held by the page, not the form, so it survives when the page changes around it. */
 @Composable
-fun UtrForm(hours: Int, typed: MutableState<String> = rememberSaveable { mutableStateOf("") }, submit: (String) -> Unit) {
+fun utrDraft(g: AppGraph, order: String): MutableState<String> {
+    val state = rememberSaveable(order) { mutableStateOf(g.utrDrafts[order].orEmpty()) }
+    val now = state.value
+    SideEffect { g.utrDrafts[order] = now }
+    return state
+}
+
+@Composable
+fun UtrForm(hours: Int, typed: MutableState<String>, submit: (String) -> Unit) {
     var utr by typed
     var inside by remember { mutableStateOf(false) }
     val view = remember { BringIntoViewRequester() }

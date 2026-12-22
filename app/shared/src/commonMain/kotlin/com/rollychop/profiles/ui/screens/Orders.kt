@@ -92,6 +92,9 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
     val load = remember(r.id) { Load<Order>().apply { data = g.orders.data?.find { it.id == r.id }; at = g.orders.at } }
     val scope = rememberCoroutineScope()
     val o = load.data
+    val utr = utrDraft(g, r.id)
+    // A UTR that was just accepted updates the list first. Comes before the request below, which would otherwise be dropped.
+    LaunchedEffect(g.orderChanged) { if (g.orderChanged > 0) g.orders.data?.find { it.id == r.id }?.let(load::changed) }
     // Starts again when a finished order becomes active, for example after a late UTR.
     LaunchedEffect(r.id, o?.active, g.orderChanged) {
         g.poll({ if (g.demo != null) 2500 else 10_000 }) { g.loadOrder(load, r.id).join(); load.data?.active != false || load.error != null }
@@ -118,7 +121,7 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
             if (waiting != null) UtrWaiting(g, waiting)
             if (waiting == null && o.canSubmitUtr && o.status != "reserved") Panel(gap = 14.dp) {
                 Text("Already sent the money?", type.strong)
-                UtrForm(2) { g.sendUtr(o.id, it) }
+                UtrForm(2, utr) { g.sendUtr(o.id, it) }
             }
             if (o.hasLogin) Login(g, o)
             if (o.status == "ready") {

@@ -117,7 +117,7 @@ class AppGraph(
         token = null; user = null; userId = null
         for (k in listOf("token", "user", "userId")) platform.write(k, null)
         orders.changed(null); inbox.changed(null); events.changed(null)
-        cache.wipe("me-")
+        cache.wipe("me-"); utrDrafts.clear()
     }
     /** The server ended this session. Private pages turn into the sign-in page and come back after it. */
     private fun expired() {
@@ -336,6 +336,8 @@ class AppGraph(
             done(result)
         }
     }
+    /** Half-typed UTRs by order, so the digits follow the person from the payment page to the order page. */
+    val utrDrafts = mutableMapOf<String, String>()
     fun sendUtr(order: String, utr: String) { userId?.let { outbox.add(it, "utr", order, utr); flush() } }
 
     // Browse ----------------------------------------------------------------

@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -38,9 +41,15 @@ import com.rollychop.profiles.util.day
 import com.rollychop.profiles.util.rupees
 import kotlinx.coroutines.launch
 
+/** [until] is a smaller picture that is probably on the phone already. It shows while the real one loads, or if it can't. */
 @Composable
-fun Photo(url: String?, description: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) =
-    Box(modifier.background(Ink.raised)) { if (url != null) AsyncImage(url, description, Modifier.fillMaxSize(), contentScale = scale) }
+fun Photo(url: String?, description: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop, until: String? = null) {
+    var loaded by remember(url) { mutableStateOf(false) }
+    Box(modifier.background(Ink.raised)) {
+        if (until != null && until != url && !loaded) AsyncImage(until, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (url != null) AsyncImage(url, description, Modifier.fillMaxSize(), contentScale = scale, onSuccess = { loaded = true })
+    }
+}
 
 /** Fixed columns, so the eye can run down a list and compare. */
 @OptIn(ExperimentalLayoutApi::class)
