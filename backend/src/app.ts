@@ -1,0 +1,78 @@
+import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyError } from 'fastify';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ZodError } from 'zod';
+import { Auth } from './auth.js';
+import type { Config } from './config.js';
+import { openDb } from './db.js';
+import { ApiError } from './errors.js';
+import { Listings } from './listings.js';
+import { buildChannels, type Channel } from './notifications/channels.js';
+import { Notifications } from './notifications/service.js';
+import { Orders } from './orders.js';
+import { FakeGateway } from './payments/fake.js';
+import { Payments } from './payments/registry.js';
+import { UpiManual } from './payments/upi.js';
+import { adminRoutes } from './routes/admin.js';
+import { fakeGatewayRoutes } from './routes/fake-gateway.js';
+import { publicRoutes } from './routes/public.js';
+import { Settings } from './settings.js';
+
+export function buildServices(cfg: Config, channels: Channel[] = buildChannels(cfg)) {
+  const db = openDb(cfg.dbPath);
+  const settings = new Settings(db);
+  const mediaUrl = (id: string, size: 'thumb' | 'full') => `${cfg.publicUrl}/media/${id}-${size}.webp`;
+  const listings = new Listings(db, mediaUrl);
+  const notifications = new Notifications(db, settings, channels);
+  // Register a real gateway here. Everything else, including the A/B split and the CMS, picks it up.
+  const fake = new FakeGateway(cfg);
+  const payments = new Payments(db, settings, [fake, new UpiManual(settings)]);
+  const auth = new Auth(db, cfg, notifications);
+  const orders = new Orders(db, cfg, settings, listings, payments, notifications);
+  return { cfg, db, settings, mediaUrl, listings, notifications, payments, auth, orders, fake };
+}
+export type Services = ReturnType<typeof buildServices>;
+
+export async function buildApp(s: Services, opts: { logger?: boolean } = {}) {
+  const app = Fastify({ logger: opts.logger ? { redact: ['req.headers.authorization', 'req.headers.cookie'] } : false, trustProxy: s.cfg.trustProxy, bodyLimit: 256 * 1024 });
+
+  app.setErrorHandler((e: FastifyError | ApiError | ZodError, r, reply) => {
+    if (e instanceof ApiError) {
+      const { cause, ...extra } = e.extra;
+      if (cause) r.log.error({ cause }, e.message);
+      return reply.status(e.status).send({ error: e.code, message: e.message, ...extra });
+    }
+    if (e instanceof ZodError) {
+      const i = e.issues[0];
+      return reply.status(400).send({ error: 'invalid', message: i ? `${i.path.join('.') || 'Request'}: ${i.message}` : 'Invalid request.' });
+    }
+    const status = (e as FastifyError).statusCode ?? 500;
+    if (status >= 500) r.log.error(e);
+    return reply.status(status).send({ error: status === 429 ? 'slow_down' : 'error', message: status === 429 ? 'Too many tries. Wait a minute.' : status >= 500 ? 'Something went wrong on our side.' : e.message });
+  });
+
+  app.addHook('onSend', async (_r, reply) => {
+    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'no-referrer').header('x-frame-options', 'DENY');
+  });
+
+  await app.register(cookie);
+  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  await app.register(multipart, { limits: { fileSize: 12 * 1024 * 1024, files: 1 } });
+
+  await app.register(fastifyStatic, { root: join(s.cfg.dataDir, 'media'), prefix: '/media/', maxAge: '365d', immutable: true });
+  await app.register(fastifyStatic, {
+    root: fileURLToPath(new URL('../admin', import.meta.url)), prefix: '/admin/', decorateReply: false, redirect: true,
+    setHeaders: (res) => res.header('content-security-policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; frame-ancestors 'none'"),
+  });
+  app.get('/', (_r, reply) => reply.redirect('/admin/'));
+  app.get('/health', async () => ({ ok: true }));
+
+  await app.register(publicRoutes, { prefix: '/v1', s });
+  await app.register(adminRoutes, { prefix: '/admin/api', s });
+  if (s.fake.available()) await app.register(fakeGatewayRoutes, { s, fake: s.fake });
+  return app;
+}

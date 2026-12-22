@@ -1,0 +1,80 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { Services } from '../app.js';
+import { GAMES, OWNERSHIP } from '../catalog.js';
+import { ApiError } from '../errors.js';
+import { listingInput } from '../listings.js';
+import { storeImage } from '../media.js';
+import { schemas, type SettingKey } from '../settings.js';
+
+const COOKIE = 'loadout_admin';
+const num = z.object({ id: z.coerce.number().int().positive() });
+const uid = z.object({ id: z.uuid() });
+const reason = z.object({ reason: z.string().trim().min(3).max(300) });
+
+export async function adminRoutes(app: FastifyInstance, { s }: { s: Services }) {
+  const audit = (action: string, target: string | number, detail = '') =>
+    s.db.prepare('INSERT INTO audit (action,target,detail,at) VALUES (?,?,?,?)').run(action, String(target), detail, Date.now());
+
+  // The custom header cannot be sent by another site's form, which blocks cross-site requests even without SameSite.
+  app.addHook('onRequest', async (r) => {
+    if (r.method !== 'GET' && r.headers['x-loadout-admin'] !== '1') throw new ApiError(403, 'forbidden', 'Missing CMS header.');
+    if (r.routeOptions.url?.endsWith('/login')) return;
+    s.auth.admin(r.cookies[COOKIE]);
+  });
+
+  app.post('/login', { config: { rateLimit: { max: 5, timeWindow: '5 minutes' } } }, async (r, reply) => {
+    const t = s.auth.adminLogin(z.object({ password: z.string().max(200) }).parse(r.body).password);
+    reply.setCookie(COOKIE, t, { httpOnly: true, sameSite: 'strict', secure: s.cfg.production, path: '/', maxAge: 43_200 });
+    return { ok: true };
+  });
+  app.post('/logout', async (r, reply) => { s.auth.end(r.cookies[COOKIE]); reply.clearCookie(COOKIE, { path: '/' }); return { ok: true }; });
+
+  app.get('/meta', async () => ({
+    games: GAMES, ownership: OWNERSHIP, loginTypes: s.settings.get('general').loginTypes,
+    providers: s.payments.providers.map((p) => ({ id: p.id, label: p.label, kind: p.kind, available: p.available() })),
+    channels: s.notifications.channels.map((c) => ({ id: c.id, configured: c.configured() })),
+  }));
+  app.get('/stats', async () => s.orders.stats());
+
+  app.get('/listings', async (r) => ({ items: s.listings.adminList(z.object({ game: z.string().optional(), status: z.string().optional(), q: z.string().max(60).optional() }).parse(r.query)) }));
+  app.get('/listings/:id', async (r) => s.listings.adminGet(num.parse(r.params).id));
+  app.post('/listings', async (r) => { const id = s.listings.save(listingInput.parse(r.body)); audit('listing.create', id); return { id }; });
+  app.put('/listings/:id', async (r) => { const { id } = num.parse(r.params); s.listings.save(listingInput.parse(r.body), id); audit('listing.update', id); return { id }; });
+  app.post('/images', async (r) => {
+    const f = await r.file();
+    if (!f) throw new ApiError(400, 'no_file', 'Choose an image.');
+    const img = await storeImage(s.cfg.dataDir, await f.toBuffer());
+    return { ...img, url: s.mediaUrl(img.id, 'thumb') };
+  });
+
+  app.get('/orders', async (r) => ({ items: s.orders.adminList(z.object({ status: z.string().optional() }).parse(r.query).status) }));
+  app.post('/orders/:id/approve', async (r) => { const { id } = uid.parse(r.params); s.orders.approve(id); audit('order.approve', id); return { ok: true }; });
+  app.post('/orders/:id/reject', async (r) => { const { id } = uid.parse(r.params); const b = reason.parse(r.body); s.orders.reject(id, b.reason); audit('order.reject', id, b.reason); return { ok: true }; });
+  app.post('/orders/:id/deliver', async (r) => {
+    const { id } = uid.parse(r.params);
+    s.orders.deliver(id, z.object({ loginType: z.string().min(1).max(30), username: z.string().trim().min(1).max(200), password: z.string().min(1).max(200), notes: z.string().max(1000).default('') }).parse(r.body));
+    audit('order.deliver', id);
+    return { ok: true };
+  });
+  app.post('/orders/:id/refund', async (r) => { const { id } = uid.parse(r.params); const b = reason.extend({ relist: z.boolean() }).parse(r.body); s.orders.refund(id, b.reason, b.relist); audit('order.refund', id, b.reason); return { ok: true }; });
+  app.post('/orders/:id/refunded', async (r) => { const { id } = uid.parse(r.params); s.orders.refunded(id); audit('order.refunded', id); return { ok: true }; });
+  app.post('/orders/:id/close', async (r) => { const { id } = uid.parse(r.params); s.orders.close(id); audit('order.close', id); return { ok: true }; });
+
+  const key = (r: { params: unknown }) => {
+    const k = (r.params as { key: string }).key;
+    if (!Object.hasOwn(schemas, k)) throw new ApiError(404, 'not_found', 'Unknown setting.');
+    return k as SettingKey;
+  };
+  app.get('/settings/:key', async (r) => ({ value: s.settings.get(key(r)) }));
+  app.put('/settings/:key', async (r) => { const k = key(r); const value = s.settings.set(k, (r.body as { value: unknown }).value); audit('settings', k); return { value }; });
+
+  app.post('/broadcast', async (r) => {
+    const b = z.object({ title: z.string().trim().min(3).max(60), body: z.string().trim().min(3).max(200), link: z.string().regex(/^(listing\/\d+|browse)$/).nullable().default(null) }).parse(r.body);
+    const sent = s.notifications.broadcast(b, b.link);
+    audit('broadcast', '-', b.title);
+    return sent;
+  });
+  app.get('/deliveries', async () => ({ items: s.db.prepare('SELECT id, channel, type, status, attempts, error, created_at createdAt FROM deliveries ORDER BY id DESC LIMIT 100').all() }));
+  app.get('/audit', async () => ({ items: s.db.prepare('SELECT action, target, detail, at FROM audit ORDER BY id DESC LIMIT 100').all() }));
+}
