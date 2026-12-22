@@ -165,6 +165,8 @@ private fun Similar(g: AppGraph, d: Detail, id: Int) {
 private fun known(g: AppGraph, id: Int): Card? =
     g.browse.data?.items?.find { it.id == id } ?: g.saved.find { it.card.id == id }?.card ?: g.orders.data?.find { it.listing.id == id }?.listing
         ?: g.home.data?.sections?.firstNotNullOfOrNull { s -> when (s) { is Section.Rail -> s.items; is Section.Listings -> s.items; is Section.Ranking -> s.items; else -> emptyList() }.find { it.id == id } }
+        // Opened from "Similar" on another profile.
+        ?: g.stack.filterIsInstance<Route.Listing>().filter { it.id != id }.firstNotNullOfOrNull { r -> g.cache.get<Detail>("listing-${r.id}")?.value?.similar?.find { it.id == id } }
 
 @Composable
 private fun Thumbs(pages: List<Picture>, pager: PagerState) {

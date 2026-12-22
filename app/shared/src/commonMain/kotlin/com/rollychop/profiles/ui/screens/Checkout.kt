@@ -7,12 +7,14 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.relocation.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.*
@@ -29,6 +31,7 @@ import com.rollychop.profiles.ui.kit.Icon
 import com.rollychop.profiles.ui.kit.Text
 import com.rollychop.profiles.util.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 fun CheckoutScreen(g: AppGraph, id: Int) {
@@ -109,8 +112,14 @@ fun PayScreen(g: AppGraph, id: String) {
     // It starts empty on purpose: an old payment code must never be shown.
     LaunchedEffect(id) { g.poll({ if (load.error == null) 3000 else 6000 }) { g.load(load, private = true) { g.api.order(id) }.join(); true } }
     val o = load.data
-    LaunchedEffect(o?.status) {
-        when (o?.status) {
+    // The order list hears first when a waiting UTR has been accepted, and it is on the phone when there is no internet.
+    val listed = g.orders.data?.find { it.id == id }
+    val status = listed?.status?.takeIf { it != "reserved" } ?: o?.status
+    val waiting = g.outbox.find(g.userId, id, "utr")
+    // Kept here, so it survives when the page fills in around it.
+    val utr = rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(status) {
+        when (status) {
             null, "reserved" -> Unit
             "paid", "ready" -> { g.replace(Route.OrderPage(id, true)); g.loadOrders() }
             else -> { g.replace(Route.OrderPage(id)); g.loadOrders() }
@@ -120,8 +129,19 @@ fun PayScreen(g: AppGraph, id: String) {
     fun act(block: suspend () -> Unit) { if (busy) return; busy = true; scope.launch { try { block() } catch (e: ApiException) { overlay.say(e.message) } finally { busy = false } } }
 
     Column(Modifier.fillMaxSize().background(Ink.bg).imePadding().navigationBarsPadding()) {
-        TopBar("Payment", g::back)
-        if (o == null) { if (load.error != null) Empty(Icons.alert, "Can't load the payment", load.error!!.message) else Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
+        // Up here it takes no room from the page, so nothing moves under a finger when the network drops.
+        TopBar("Payment", g::back) { if (load.error != null) Mark("Offline".takeIf { load.error!!.offline } ?: "Trying again", Icons.alert, Ink.pending, Modifier.padding(end = 12.dp)) }
+        if (o == null) {
+            if (load.error == null && waiting == null) { Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
+                if (waiting != null) UtrWaiting(g, waiting)
+                if (listed != null) Receipt(listed.listing, listed.amount, listed.code)
+                if (load.error != null && (waiting == null || !load.error!!.offline)) Panel { Mark("Can't load the payment", Icons.alert, Ink.pending); Text(load.error!!.message, type.small, Ink.muted) }
+                if (waiting == null && listed?.canSubmitUtr == true) Panel(gap = 14.dp) { Text("Already sent the money?", type.strong); UtrForm(2, utr) { g.sendUtr(id, it) } }
+                Spacer(Modifier.height(12.dp))
+            }
+            return@Column
+        }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
             val left = o.expiresIn?.let { it - (time - load.at) } ?: ((o.expiresAt ?: 0) - time)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -129,11 +149,10 @@ fun PayScreen(g: AppGraph, id: String) {
                 Column(horizontalAlignment = Alignment.End) { Text(o.code, type.label, Ink.muted); Text(rupees(o.amount), type.title, Ink.accent) }
             }
             if (o.note.isNotEmpty()) Panel { Mark("Please check", Icons.alert, Ink.pending); Text(o.note, type.small) }
-            if (load.error != null) StaleNote("Offline. We will check again when you are back.") { g.load(load, private = true) { g.api.order(id) } }
-            val waiting = g.outbox.find(g.userId, id, "utr")
             if (waiting != null) UtrWaiting(g, waiting)
             when (val p = o.payment.takeIf { left > 0 }) {
-                is PayAction.Upi -> UpiPay(g, o, p, waiting != null) { g.sendUtr(id, it) }
+                // With a UTR on its way there is nothing left to pay, so the ways to pay are gone too.
+                is PayAction.Upi -> if (waiting == null && status == "reserved") UpiPay(g, p, utr) { g.sendUtr(id, it) }
                 is PayAction.OpenUrl -> {
                     if (o.events.lastOrNull()?.let { it.status == "payment_failed" && it.at > opened } == true) Panel { Mark("Payment failed", Icons.alert, Ink.danger); Text("You were not charged. Try again while the hold lasts.", type.small) }
                     else if (opened > 0) Panel { Mark("Waiting for your payment", Icons.clock, Ink.pending); Text("If you have paid, stay here. Don't pay again.", type.small) }
@@ -151,9 +170,14 @@ fun PayScreen(g: AppGraph, id: String) {
                     }
                 }
                 is PayAction.Unknown -> Empty(Icons.alert, "Please update the app", "This payment method needs a newer version.")
-                null -> Text(if (left > 0) "One moment…" else "The hold has run out. If you sent the money, wait here. We are checking.", color = Ink.muted)
+                null -> {
+                    val late = left <= 0 && waiting == null && status == "reserved" && o.canSubmitUtr
+                    if (waiting == null) Text(if (left > 0) "One moment…" else if (late) "The hold has run out. If you sent the money, enter the UTR below. Don't pay now." else "The hold has run out. If you sent the money, wait here. We are checking.", color = Ink.muted)
+                    // The money may have left just before the hold did, and the server still takes a late UTR.
+                    if (late) Panel(gap = 14.dp) { Text("Already sent the money?", type.strong); UtrForm(2, utr) { g.sendUtr(id, it) } }
+                }
             }
-            Btn("Cancel order", Modifier.fillMaxWidth(), Look.Quiet, enabled = !busy) {
+            if (waiting == null || waiting.refused != null) Btn("Cancel order", Modifier.fillMaxWidth(), Look.Quiet, enabled = !busy) {
                 overlay.show("Cancel this order?") {
                     Column(Modifier.padding(Gutter), Arrangement.spacedBy(10.dp)) {
                         Text("The profile goes back on sale. If you already sent the money, don't cancel.", color = Ink.muted)
@@ -168,7 +192,7 @@ fun PayScreen(g: AppGraph, id: String) {
 }
 
 @Composable
-private fun UpiPay(g: AppGraph, o: Order, p: PayAction.Upi, sent: Boolean, submit: (String) -> Unit) {
+private fun UpiPay(g: AppGraph, p: PayAction.Upi, utr: MutableState<String>, submit: (String) -> Unit) {
     val overlay = LocalOverlay.current
     val clip = LocalClipboardManager.current
     fun copy(what: String, v: String) { clip.setText(androidx.compose.ui.text.AnnotatedString(v)); overlay.say("$what copied") }
@@ -183,15 +207,21 @@ private fun UpiPay(g: AppGraph, o: Order, p: PayAction.Upi, sent: Boolean, submi
             Btn("Amount", Modifier.weight(1f), Look.Plain, Icons.copy) { copy("Amount", "${p.amount}") }
         }
     }
-    if (!sent) Panel(gap = 14.dp) { Text("2. Tell us the UTR", type.strong); UtrForm(p.reviewHours, submit) }
+    Panel(gap = 14.dp) { Text("2. Tell us the UTR", type.strong); UtrForm(p.reviewHours, utr, submit) }
 }
 
 @Composable
-fun UtrForm(hours: Int, submit: (String) -> Unit) {
-    var utr by rememberSaveable { mutableStateOf("") }
+fun UtrForm(hours: Int, typed: MutableState<String> = rememberSaveable { mutableStateOf("") }, submit: (String) -> Unit) {
+    var utr by typed
+    var inside by remember { mutableStateOf(false) }
+    val view = remember { BringIntoViewRequester() }
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
     var error by remember { mutableStateOf<String?>(null) }
     fun send() { if (utr.length != 12) error = "A UTR is 12 digits. You have ${utr.length}." else submit(utr) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // While typing, the whole form stays above the keyboard: the message and the button too, not only the box.
+    LaunchedEffect(inside, error) { if (inside) snapshotFlow { keyboard.getBottom(density) }.collectLatest { delay(80); view.bringIntoView() } }
+    Column(Modifier.bringIntoViewRequester(view).onFocusChanged { inside = it.hasFocus }, Arrangement.spacedBy(12.dp)) {
         Text("It is the 12-digit number in your UPI app's payment details. Some apps call it RRN or UPI reference.", type.small, Ink.muted)
         Field(utr, { v -> utr = v.filter(Char::isDigit).take(12); error = null }, "UTR number", hint = "12 digits", error = error, big = true, options = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), onDone = ::send)
         Btn("Send for checking", Modifier.fillMaxWidth(), enabled = utr.isNotEmpty(), onClick = ::send)

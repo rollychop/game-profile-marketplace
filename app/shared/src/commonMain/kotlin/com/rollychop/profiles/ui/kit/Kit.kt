@@ -149,8 +149,8 @@ fun Field(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (leading != null) { Icon(leading, Ink.muted, 20.dp); Spacer(Modifier.width(10.dp)) }
-                    Box(Modifier.weight(1f).padding(vertical = if (lines > 1) 12.dp else 4.dp)) {
-                        if (value.isEmpty() && hint.isNotEmpty()) Text(hint, style, Ink.muted, lines = 1)
+                    Box(Modifier.weight(1f).padding(vertical = if (lines > 1) 12.dp else 4.dp), if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
+                        if (value.isEmpty() && hint.isNotEmpty()) Text(hint, type.body, Ink.muted, lines = 1)
                         inner()
                     }
                     trailing?.invoke()

@@ -170,3 +170,54 @@ class PlaceTest : Screens() {
     private fun pixels(i: org.jetbrains.skia.Image) = org.jetbrains.skia.Bitmap.makeFromImage(i).readPixels()!!
     private fun differ(a: ByteArray, b: ByteArray) = a.indices.count { kotlin.math.abs(a[it] - b[it]) > 8 }.toDouble() / a.size
 }
+
+class PayTest : Screens() {
+    /** Someone who has paid must see that their UTR is safe, and never be asked to pay again. */
+    @Test fun utrIsNeverHidden() {
+        val s = Stage(360, 720, 1f); val g = s.g
+        s.play(1200)
+        val session = runBlocking { s.api.verify("you@example.com", "123456") }
+        s.ui { g.signedIn(session) }
+        val card = runBlocking { s.api.listings(Filters(game = "squad"), 0, 9).items.first { it.status == "available" } }
+        val order = runBlocking { s.api.createOrder(card.id, card.price) }
+        if (!order.canSubmitUtr) error("The first demo order should use a UTR")
+        s.ui { g.loadOrders() }; s.until("the order list") { g.orders.data?.any { it.id == order.id } == true }
+        s.ui { s.api.down = true; g.open(Route.Pay(order.id)) }; s.until("offline") { g.offline }
+        s.shot("pay-1-offline-form")
+        s.ui { g.sendUtr(order.id, "123456789012") }; s.shot("pay-2-offline-waiting")
+        s.ui { g.stack.clear() }; s.play(600)
+        s.ui { s.api.down = false; g.open(Route.Pay(order.id)); s.api.down = true }; s.shot("pay-3-reopened")
+        s.ui { s.api.down = false; g.refreshAll(); g.flush() }
+        s.until("the order page") { (g.stack.lastOrNull() as? Route.OrderPage)?.id == order.id }
+        assertTrue(g.outbox.items.isEmpty())
+        s.shot("pay-4-sent")
+        s.ui { s.scene.close() }
+    }
+    /** The network drops while the payment page is open. */
+    @Test fun waitingHidesTheWaysToPay() {
+        val s = Stage(360, 720, 1f); val g = s.g
+        s.play(1200)
+        val session = runBlocking { s.api.verify("you@example.com", "123456") }
+        s.ui { g.signedIn(session) }
+        val card = runBlocking { s.api.listings(Filters(game = "squad"), 0, 9).items.first { it.status == "available" } }
+        val order = runBlocking { s.api.createOrder(card.id, card.price) }
+        s.ui { g.loadOrders(); g.open(Route.Pay(order.id)) }; s.shot("pay-5-open", 1600)
+        s.ui { s.api.down = true }; s.until("offline") { g.offline || run { s.play(3000); g.offline } }
+        s.ui { g.sendUtr(order.id, "123456789012") }; s.shot("pay-6-waiting")
+        s.ui { s.scene.close() }
+    }
+    /** The list still says the payment is being checked, but the server gave the order another chance. */
+    @Test fun rejectedUtrCanBeEnteredAgain() {
+        val s = Stage(360, 720, 1f); val g = s.g
+        s.play(1200)
+        val session = runBlocking { s.api.verify("you@example.com", "123456") }
+        s.ui { g.signedIn(session) }
+        val card = runBlocking { s.api.listings(Filters(game = "squad"), 0, 9).items.first { it.status == "available" } }
+        val order = runBlocking { s.api.createOrder(card.id, card.price) }
+        s.ui { g.loadOrders() }; s.until("the order list") { g.orders.data?.any { it.id == order.id } == true }
+        s.ui { s.api.down = true; g.orders.changed(g.orders.data!!.map { it.copy(status = "submitted") }); g.keep(order); g.open(Route.Pay(order.id)) }
+        s.play(1500)
+        assertEquals(Route.Pay(order.id), g.stack.last())
+        s.ui { s.scene.close() }
+    }
+}

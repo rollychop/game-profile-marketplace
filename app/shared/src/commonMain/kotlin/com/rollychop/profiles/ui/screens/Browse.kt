@@ -67,7 +67,7 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
                     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(Gutter, 4.dp, Gutter, bottom + BAR + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val data = b.data
                         when {
-                            data != null && data.items.isEmpty() -> item { Empty(Icons.search, "Nothing matches", if (g.browseLocal) "You are offline, and no saved profile fits." else if (f.count > 0) "Your filters are hiding everything. Clear them to see more." else "Try a shorter search.", "Clear all") { g.setFilters(Filters(game = f.game)) } }
+                            data != null && data.items.isEmpty() -> item { Empty(Icons.search, "Nothing matches", if (g.browseLocal) "You are offline, and no saved profile fits." else if (f.count > 0 && f.q.isNotBlank()) "No profile fits both your search and your filters." else if (f.count > 0) "Your filters are hiding everything. Clear them to see more." else "Try a shorter search.", "Clear all") { g.setFilters(Filters(game = f.game)) } }
                             data != null -> {
                                 if (b.error != null) item("stale") { StaleNote(if (g.browseLocal) "Offline. Showing profiles saved on this phone." else "Offline. Saved ${ago(b.at)}.") { g.reloadBrowse() } }
                                 item("count") { Text("${data.total} ${if (data.total == 1) "profile" else "profiles"}", type.small, Ink.muted) }

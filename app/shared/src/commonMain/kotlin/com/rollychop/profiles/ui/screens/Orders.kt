@@ -112,8 +112,9 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
                     if (s.line.isNotBlank()) Text(s.line, color = Ink.muted)
                 }
             }
-            if (o.status == "reserved") Btn("Pay ${rupees(o.amount)}", Modifier.fillMaxWidth()) { g.replace(Route.Pay(o.id)) }
             val waiting = g.outbox.find(g.userId, o.id, "utr")
+            // The payment page trusts the order list, so the list gets this newer answer first.
+            if (o.status == "reserved" && waiting == null) Btn("Pay ${rupees(o.amount)}", Modifier.fillMaxWidth()) { g.keep(o); g.replace(Route.Pay(o.id)) }
             if (waiting != null) UtrWaiting(g, waiting)
             if (waiting == null && o.canSubmitUtr && o.status != "reserved") Panel(gap = 14.dp) {
                 Text("Already sent the money?", type.strong)
