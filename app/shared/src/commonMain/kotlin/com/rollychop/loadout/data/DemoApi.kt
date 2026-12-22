@@ -13,7 +13,7 @@ import kotlin.random.Random
  * Runs the whole app on the phone with dummy data, for test builds that have no server.
  * It follows the backend's rules closely enough to try every screen. No real money or account is involved.
  */
-class DemoApi(private val latency: Long = 350) : Api {
+class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) : Api {
     @Serializable data class Bundle(val config: AppConfig, val home: Home, val listings: List<Detail>)
 
     private var data: Bundle? = null
@@ -132,8 +132,8 @@ class DemoApi(private val latency: Long = 350) : Api {
             val since = now() - o.events.last().at
             when {
                 o.status == "reserved" && now() > (o.expiresAt ?: Long.MAX_VALUE) -> o.to("expired", "The hold ran out before payment.")
-                o.status == "submitted" && since > 6_000 -> { o.to("paid"); tell(o, "Payment received", "Order ${o.code}: we are preparing your login.") }
-                o.status == "paid" && since > 6_000 -> { put(o.to("ready").copy(hasLogin = true)); tell(o, "Your login is ready", "Open order ${o.code} to see it.") }
+                o.status == "submitted" && since > step -> { o.to("paid"); tell(o, "Payment received", "Order ${o.code}: we are preparing your login.") }
+                o.status == "paid" && since > step -> { put(o.to("ready").copy(hasLogin = true)); tell(o, "Your login is ready", "Open order ${o.code} to see it.") }
             }
         }
     }
@@ -156,7 +156,7 @@ class DemoApi(private val latency: Long = 350) : Api {
     override suspend fun reveal(id: String): Credentials { delay(latency); find(id); return Credentials("Google", "demo.player@example.com", "Demo-Pass-42", "1. Sign in with the login type above.\n2. Change the password.\n3. Add your own recovery phone.") }
     override suspend fun finish(id: String, works: Boolean, problem: String): Order { delay(latency); return put(find(id).to(if (works) "completed" else "disputed", problem).copy(hasLogin = true)) }
     override suspend fun inbox(): Inbox { delay(latency); tick(); return Inbox(notes.toList(), notes.count { it.readAt == null }) }
-    override suspend fun markRead() { notes.replaceAll { it.copy(readAt = it.readAt ?: now()) } }
+    override suspend fun markRead() { for (i in notes.indices) notes[i] = notes[i].copy(readAt = notes[i].readAt ?: now()) }
 
     private companion object {
         /** A QR-like pattern. It is not a real code, so nobody can pay it by accident. */

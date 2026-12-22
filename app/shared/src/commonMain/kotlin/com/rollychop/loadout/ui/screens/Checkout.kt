@@ -172,10 +172,9 @@ private fun UpiPay(g: AppGraph, o: Order, p: PayAction.Upi, busy: Boolean, submi
     fun copy(what: String, v: String) { clip.setText(androidx.compose.ui.text.AnnotatedString(v)); overlay.say("$what copied") }
     Panel(gap = 14.dp) {
         Text("1. Send exactly ${rupees(p.amount)}", type.strong)
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            Qr(p.qr, Modifier.size(132.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { Text(p.payeeName, type.strong); Text(p.vpa, type.small, Ink.muted); Text("Scan it from another phone, or use the button below.", type.small, Ink.muted) }
-        }
+        val payee = @Composable { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { Text(p.payeeName, type.strong); Text(p.vpa, type.small, Ink.muted); Text("Scan it from another phone, or use the button below.", type.small, Ink.muted) } }
+        if (roomy) { Qr(p.qr, Modifier.size(180.dp)); payee() }
+        else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { Qr(p.qr, Modifier.size(132.dp)); payee() }
         Btn("Open UPI app", Modifier.fillMaxWidth()) { if (g.demo) overlay.say("Test build: no real payment. Enter any 12 digits below.") else if (!g.platform.open(p.uri)) overlay.say("No UPI app found. Copy the UPI ID instead.") }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             Btn("UPI ID", Modifier.weight(1f), Look.Plain, Icons.copy) { copy("UPI ID", p.vpa) }

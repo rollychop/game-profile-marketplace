@@ -61,7 +61,8 @@ fun ListingScreen(g: AppGraph, r: Route.Listing) {
             if (pages.size > 1) item { Thumbs(pages, pager) }
             item {
                 Column(Modifier.padding(horizontal = Gutter), Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text("${card.code}  ${card.gameName}", type.label, Ink.muted); Status(card) }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text("${card.code}  ${card.gameName}", type.label, Ink.muted); if (!roomy) Status(card) }
+                    if (roomy) Status(card)
                     Title(card.title)
                     Text("Added ${ago(card.createdAt)}", type.small, Ink.muted)
                 }
@@ -116,7 +117,7 @@ private fun OwnershipPanel(d: Detail) = Panel(Modifier.padding(horizontal = Gutt
 }
 
 @Composable
-fun FactRow(label: String, value: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) { Text(label, color = Ink.muted, modifier = Modifier.weight(1f)); Text(value, type.strong, align = TextAlign.End, modifier = Modifier.weight(1f)) }
+fun FactRow(label: String, value: String) = if (roomy) Column(Modifier.fillMaxWidth()) { Text(label, color = Ink.muted); Text(value, type.strong) } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) { Text(label, color = Ink.muted, modifier = Modifier.weight(1f)); Text(value, type.strong, align = TextAlign.End, modifier = Modifier.weight(1f)) }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

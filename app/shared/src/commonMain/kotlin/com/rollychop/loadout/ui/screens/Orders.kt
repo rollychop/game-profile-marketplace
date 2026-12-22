@@ -62,9 +62,9 @@ fun OrdersScreen(g: AppGraph, bottom: Dp) {
                     else -> {
                         if (l.error != null) item { StaleNote("Offline. Showing older orders.") { g.loadOrders() } }
                         val (active, past) = data.partition { it.active }
-                        if (active.isNotEmpty()) item("a") { Title("Active") }
+                        if (active.isNotEmpty()) item("a") { Text("Active", type.strong, Ink.muted) }
                         items(active, { it.id }) { OrderCard(g, it) }
-                        if (past.isNotEmpty()) item("p") { Title("Past", Modifier.padding(top = 8.dp)) }
+                        if (past.isNotEmpty()) item("p") { Text("Past", type.strong, Ink.muted, Modifier.padding(top = 8.dp)) }
                         items(past, { it.id }) { OrderCard(g, it) }
                     }
                 }
@@ -80,8 +80,8 @@ private fun OrderCard(g: AppGraph, o: Order) {
         Mark(look.word, look.icon, look.color)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Photo(o.listing.thumb, null, Modifier.size(80.dp, 60.dp).clip(Corner))
-            Column(Modifier.weight(1f)) { Text(o.listing.title, type.strong, lines = 2); Text("${o.code}, ${day(o.createdAt)}", type.small, Ink.muted) }
-            Text(rupees(o.amount), type.stat, Ink.accent)
+            Column(Modifier.weight(1f)) { Text(o.listing.title, type.strong, lines = if (roomy) 4 else 2); Text("${o.code}, ${day(o.createdAt)}", type.small, Ink.muted); if (roomy) Text(rupees(o.amount), type.stat, Ink.accent) }
+            if (!roomy) Text(rupees(o.amount), type.stat, Ink.accent)
         }
     }
 }
@@ -118,7 +118,7 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
             }
             if (o.hasLogin) Login(g, o)
             if (o.status == "ready") {
-                Btn("It works", Modifier.fillMaxWidth(), busy = busy) {
+                Btn("It works", Modifier.fillMaxWidth(), Look.Plain, busy = busy) {
                     overlay.show("Does everything work?") {
                         Column(Modifier.padding(Gutter), Arrangement.spacedBy(10.dp)) {
                             Text("Confirm only after you have signed in and changed the password and linked email.", color = Ink.muted)
@@ -183,8 +183,8 @@ private fun Timeline(o: Order) {
                     if (!last) drawLine(Ink.outline, Offset(size.width / 2, y + s), Offset(size.width / 2, size.height + y), 1.dp.toPx())
                     drawRect(if (last) Ink.accent else Ink.outline, Offset((size.width - s) / 2, y), Size(s, s))
                 })
-                Column(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 14.dp)) { Text(words[e.status] ?: e.status, type.strong); if (e.note.isNotBlank()) Text(e.note, type.small, Ink.muted) }
-                Text("${day(e.at)}, ${clock(e.at)}", type.small, Ink.muted)
+                Column(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 14.dp)) { Text(words[e.status] ?: e.status, type.strong); if (e.note.isNotBlank()) Text(e.note, type.small, Ink.muted); if (roomy) Text("${day(e.at)}, ${clock(e.at)}", type.small, Ink.muted) }
+                if (!roomy) Text("${day(e.at)}, ${clock(e.at)}", type.small, Ink.muted)
             }
         }
     }

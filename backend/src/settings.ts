@@ -57,7 +57,7 @@ export type Setting<K extends SettingKey> = z.infer<(typeof schemas)[K]>;
 
 const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
   home: [
-    { id: 'hero', type: 'hero', enabled: true, title: 'Every ID, inspected', body: 'Level, rank, skins and login type checked before it goes live.', cta: 'See new IDs', image: '', link: { type: 'browse', sort: 'newest' } },
+    { id: 'hero', type: 'hero', enabled: true, title: 'Find your next ID', body: 'See the level, rank, skins and login type before you pay.', cta: 'See new IDs', image: '', link: { type: 'browse', sort: 'newest' } },
     { id: 'games', type: 'game_switch', enabled: true },
     { id: 'budget', type: 'budget_chips', enabled: true, title: 'Shop by budget', chips: [
       { label: 'Under ₹1,000', link: { type: 'browse', maxPrice: 1000 } },

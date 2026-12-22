@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,16 +46,16 @@ fun Photo(url: String?, description: String?, modifier: Modifier = Modifier, sca
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatStrip(stats: List<Stat>, modifier: Modifier = Modifier) =
-    FlowRow(modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Arrangement.spacedBy(4.dp)) {
-        stats.forEach { Column { Text(it.label, type.label.copy(fontSize = type.label.fontSize * 0.92f), Ink.muted, lines = 1); Text(it.value, type.stat, lines = 1) } }
+    FlowRow(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(4.dp)) {
+        stats.forEachIndexed { i, it -> Column(Modifier.widthIn(min = if (i == 1) 76.dp else 40.dp)) { Text(it.label, type.label.copy(fontSize = type.label.fontSize * 0.92f), Ink.muted, lines = 1); Text(it.value, type.stat, lines = 1) } }
     }
 
 @Composable
 fun Status(c: Card, modifier: Modifier = Modifier) = when {
-    c.sold -> Mark("Sold", Icons.close, Ink.danger, modifier)
-    c.reserved -> Mark("On hold", Icons.clock, Ink.pending, modifier)
-    c.checkedAt != null -> Mark("Checked ${day(c.checkedAt)}", Icons.check, Ink.checked, modifier)
-    else -> Mark("Not checked yet", Icons.clock, Ink.muted, modifier)
+    c.sold -> Mark("Sold", Icons.close, Ink.danger, modifier, 1)
+    c.reserved -> Mark("On hold", Icons.clock, Ink.pending, modifier, 1)
+    c.checkedAt != null -> Mark("Checked ${day(c.checkedAt)}", Icons.check, Ink.checked, modifier, 1)
+    else -> Mark("Not checked yet", Icons.clock, Ink.muted, modifier, 1)
 }
 
 @Composable
@@ -75,7 +76,7 @@ private fun Stub(g: AppGraph, c: Card, was: Int? = null) =
             Text(rupees(c.price), type.price, if (c.sold) Ink.muted else Ink.accent, lines = 1)
             (was?.takeIf { it > c.price } ?: c.mrp)?.let { Text(rupees(it), type.small, Ink.muted, lines = 1, strike = true) }
         }
-        Status(c)
+        if (!roomy) Status(c)
         SaveBtn(g, c)
     }
 
@@ -87,13 +88,14 @@ fun RowCard(g: AppGraph, c: Card, from: String, modifier: Modifier = Modifier, w
     val shape = remember { TicketShape(48.dp) }
     Column(modifier.fillMaxWidth().tap(role = null) { g.open(Route.Listing(c.id, from)) }.background(Ink.surface, shape).border(1.dp, Ink.line, shape).semantics(mergeDescendants = false) { contentDescription = c.spoken() }) {
         Row(Modifier.padding(10.dp), Arrangement.spacedBy(12.dp)) {
-            Photo(c.thumb, null, Modifier.shared("$from-${c.id}").size(112.dp, 84.dp).clip(Corner).graphicsLayer { alpha = if (c.sold) 0.5f else 1f })
+            Photo(c.thumb, null, Modifier.shared("$from-${c.id}").size(100.dp, 80.dp).clip(Corner).graphicsLayer { alpha = if (c.sold) 0.5f else 1f })
             Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                 Text("${c.code}  ${c.loginTypes.joinToString("/")}", type.label, Ink.muted, lines = 1)
-                Text(c.title, type.strong, lines = 2)
-                StatStrip(c.stats)
+                Text(c.title, type.strong, lines = if (roomy) 4 else 2)
+                if (!roomy) StatStrip(c.stats)
             }
         }
+        if (roomy) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) { StatStrip(c.stats); Status(c) }
         Stub(g, c, was)
     }
 }
@@ -108,6 +110,7 @@ fun BigCard(g: AppGraph, c: Card, from: String, modifier: Modifier = Modifier) {
             Text(c.title, type.strong, lines = 1)
             StatStrip(c.stats)
             Text(c.chips.joinToString(", ").ifEmpty { c.gameName }, type.small, Ink.muted, lines = 1)
+            if (roomy) Status(c)
         }
         Stub(g, c)
     }

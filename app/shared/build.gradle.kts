@@ -11,7 +11,7 @@ plugins {
 kotlin {
     androidLibrary {
         namespace = "com.rollychop.loadout.shared"
-        compileSdk = libs.versions.compileSdk.get().toInt()
+        compileSdk { version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = 1 } }
         minSdk = libs.versions.minSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
         androidResources { enable = true }
@@ -46,4 +46,6 @@ tasks.withType<Test>().configureEach {
     // -Pshots=/some/folder writes the screens there as PNG files.
     providers.gradleProperty("shots").orNull?.let { systemProperty("shots", it); outputs.upToDateWhen { false } }
     systemProperty("java.awt.headless", "true")
+    maxHeapSize = "2g"
+    setForkEvery(1)
 }

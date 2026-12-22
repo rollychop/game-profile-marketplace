@@ -13,7 +13,7 @@ require(apiUrl.isEmpty() || apiUrl.startsWith("https://")) { "apiUrl must start 
 
 android {
     namespace = "com.rollychop.loadout.android"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdk { version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "com.rollychop.loadout"
         minSdk = libs.versions.minSdk.get().toInt()

@@ -40,7 +40,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.GenericShape
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathOperation
@@ -120,8 +119,11 @@ fun Chip(text: String, on: Boolean = false, modifier: Modifier = Modifier, trail
 
 /** A fact with an icon and a word, never colour alone. */
 @Composable
-fun Mark(text: String, icon: ImageVector, color: Color, modifier: Modifier = Modifier) =
-    Row(modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Icon(icon, color, 15.dp); Text(text, type.label, color, lines = 1) }
+fun Mark(text: String, icon: ImageVector, color: Color, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE) =
+    Row(modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Icon(icon, color, 15.dp); Text(text, type.label, color, lines = lines) }
+
+/** True when the reader uses large text. Side-by-side parts then stack, so prices and names are never cut. */
+val roomy: Boolean @Composable get() = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f
 
 @Composable
 fun Field(

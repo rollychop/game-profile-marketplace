@@ -46,7 +46,7 @@ fun SignInScreen(g: AppGraph, next: Route?) {
     fun verify() = run { g.signedIn(g.api.verify(sentTo!!, code)); if (next != null) g.replace(next) else g.back() }
 
     Column(Modifier.fillMaxSize().background(Ink.bg).imePadding()) {
-        TopBar("Sign in") { if (sentTo != null) { sentTo = null; error = null } else g.back() }
+        TopBar("Sign in", onBack = { if (sentTo != null) { sentTo = null; error = null } else g.back() })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Gutter), Arrangement.spacedBy(16.dp)) {
             if (sentTo == null) {
                 Text("Your order and login details reach only you. We send a one-time code, so there is no password to remember.", color = Ink.muted)
