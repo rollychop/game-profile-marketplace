@@ -46,8 +46,8 @@ const pool = {
   awards: ['Season 3 finalist', 'Top 100 in July', '50 win streak', 'Team captain', 'Founder badge', 'City cup winner'],
 };
 const titles: Record<string, string[]> = {
-  squad: ['Zenith push with every suit', 'Early seasons, clean login', 'First suit for ranked squads', 'Long range specialist', 'Low budget, full email access', 'Collector with five suits', 'Daily scrim profile', 'Season 3 originals', 'High level, few skins', 'Every vehicle skin', 'Close range specialist', 'Duo partner, Comet rank'],
-  island: ['Rare bundles and tall wins', 'Storm rank veteran', 'Beacon push, two maxed bundles', 'Dance collector', 'Quiet starter island', 'Season 2 bundle, untouched', 'Reef rank regular', 'The big collector', 'First steps', 'Team captain profile', 'Pets and bundles', 'A bit of everything'],
+  squad: ['Fresh start, ready to rank', 'Early seasons, clean login', 'First suit for ranked squads', 'Long range specialist', 'Low budget, full email access', 'Collector with five suits', 'Daily scrim profile', 'Season 3 originals', 'High level, few skins', 'Every vehicle skin', 'Close range specialist', 'Duo partner, top rank'],
+  island: ['Rare bundles and tall wins', 'Storm rank veteran', 'Beacon push, two maxed bundles', 'Dance collector', 'Quiet starter island', 'Season 2 bundle, untouched', 'Island regular, top rank', 'The big collector', 'First steps', 'Team captain profile', 'Pets and bundles', 'A bit of everything'],
 };
 
 let n = 0;

@@ -14,7 +14,7 @@ Updated 2026-12-22. Backend, CMS and app are built and tested. Screens are check
 ## Run
 - Backend: `cd backend && npm i && npm run seed && npm run dev`, CMS at `/admin` (password `admin` in development).
 - App tests: `./gradlew :shared:jvmTest -Pshots=/tmp/shots`. Two run at a time; three ran out of memory on 15 GB.
-- Dummy data in the app: seed, then `npm run export-demo`.
+- Dummy data in the app: seed, then `npm run export-demo`. Titles edited by hand must match in `seed.ts` and the app's demo file.
 - Release key: outside the repo, in the project's files under `signing/`. Copy `keystore.properties` to `app/`.
 - Cloud environment needs dl.google.com allowed. Maven Central limits requests there: use Google's mirror through an init script.
 
