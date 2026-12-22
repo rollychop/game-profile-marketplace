@@ -10,12 +10,13 @@ export interface Config {
   dbPath: string;
   secret: string;
   adminPassword: string;
-  trustProxy: boolean;
+  trustProxy: number | false;
   env: NodeJS.ProcessEnv;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const production = env.NODE_ENV === 'production';
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] = process.argv): Config {
+  // Safe by default: test codes, the test gateway and the default password need an explicit opt-in.
+  const production = env.NODE_ENV !== 'development' && !args.includes('--dev');
   const dataDir = resolve(env.DATA_DIR || './data');
   mkdirSync(join(dataDir, 'media'), { recursive: true });
   const port = Number(env.PORT || 8080);
@@ -24,6 +25,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   let adminPassword = env.ADMIN_PASSWORD ?? '';
   if (production) {
     if (secret.length < 32) throw new Error('APP_SECRET must be at least 32 characters in production');
+    if (!env.PUBLIC_URL?.startsWith('https://')) throw new Error('PUBLIC_URL must be an https address in production');
     if (adminPassword.length < 12) throw new Error('ADMIN_PASSWORD must be at least 12 characters in production');
   } else {
     if (!secret) {
@@ -41,7 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath: env.DB_PATH || join(dataDir, 'loadout.db'),
     secret,
     adminPassword,
-    trustProxy: env.TRUST_PROXY === '1',
+    trustProxy: Number(env.TRUST_PROXY) || false,
     env,
   };
 }

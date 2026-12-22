@@ -15,5 +15,5 @@ Errors: `{error, message, ...}`; `message` is ready to show. Auth: `Authorizatio
 | POST /orders/:id/utr `{utr}`, /cancel, /reveal, /finish `{works,problem}` | |
 | GET /notifications, POST /notifications/read | |
 
-Order status: reserved → (submitted) → paid → ready → completed. Side: expired, cancelled, disputed, refund_due, refunded.
+Order status: reserved → (submitted) → paid → ready → completed. Side: expired, cancelled, disputed, refund_due, refunded. `canSubmitUtr` says when the UTR field may be shown, including after a late or cancelled payment.
 `payment` is `{type:"open_url",url}` or `{type:"upi_qr",payeeName,vpa,amount,note,uri,qr[],reviewHours}`. `qr` rows are strings of 0 and 1.

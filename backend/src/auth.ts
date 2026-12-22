@@ -27,6 +27,8 @@ export class Auth {
     const old = this.db.prepare('SELECT sent_at FROM otps WHERE identifier = ?').get(identifier) as { sent_at: number } | undefined;
     const wait = old ? Math.ceil((old.sent_at + 30_000 - now) / 1000) : 0;
     if (wait > 0) throw new ApiError(429, 'wait', `Wait ${wait} seconds before asking for a new code.`, { retryAfter: wait });
+    if (this.limits(identifier, now).sends >= 8) throw new ApiError(429, 'too_many', 'Too many codes today. Please try again tomorrow.');
+    this.db.prepare('UPDATE otp_limits SET sends = sends + 1 WHERE identifier = ?').run(identifier);
     const code = String(randomInt(1_000_000)).padStart(6, '0');
     this.db.prepare('INSERT OR REPLACE INTO otps VALUES (?, ?, ?, 0, ?)').run(identifier, this.hash(identifier, code), now + CODE_TTL, now);
     this.notifications.sendCode(kind, identifier, code);
@@ -35,11 +37,13 @@ export class Auth {
 
   verify(raw: string, code: string, now = Date.now()) {
     const { kind, identifier } = parseIdentifier(raw);
+    this.limits(identifier, now);
     const row = this.db.prepare('SELECT * FROM otps WHERE identifier = ?').get(identifier) as { code_hash: string; expires_at: number; attempts: number } | undefined;
     if (!row || row.expires_at < now) throw new ApiError(400, 'code_expired', 'This code has expired. Ask for a new one.');
     if (row.attempts >= 5) throw new ApiError(429, 'too_many', 'Too many wrong codes. Ask for a new one.');
     if (!safeEqual(row.code_hash, this.hash(identifier, code))) {
       this.db.prepare('UPDATE otps SET attempts = attempts + 1 WHERE identifier = ?').run(identifier);
+      this.db.prepare('UPDATE otp_limits SET fails = fails + 1 WHERE identifier = ?').run(identifier);
       throw new ApiError(400, 'code_wrong', 'That code is not right.');
     }
     this.db.prepare('DELETE FROM otps WHERE identifier = ?').run(identifier);
@@ -55,10 +59,21 @@ export class Auth {
     return t;
   }
 
+  private limits(identifier: string, now: number) {
+    const day = Math.floor(now / DAY);
+    this.db.prepare('INSERT INTO otp_limits (identifier, day) VALUES (?, ?) ON CONFLICT(identifier) DO UPDATE SET day = excluded.day, sends = 0, fails = 0 WHERE day <> excluded.day').run(identifier, day);
+    const l = this.db.prepare('SELECT sends, fails FROM otp_limits WHERE identifier = ?').get(identifier) as { sends: number; fails: number };
+    if (l.fails >= 15) throw new ApiError(429, 'too_many', 'Too many wrong codes today. Please try again tomorrow.');
+    return l;
+  }
+
+  peek(t: string | undefined): string | undefined {
+    return t ? (this.db.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND admin = 0 AND expires_at > ?').get(sha256(t), Date.now()) as { user_id: string } | undefined)?.user_id : undefined;
+  }
   user(t: string | undefined): string {
-    const row = t && (this.db.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND admin = 0 AND expires_at > ?').get(sha256(t), Date.now()) as { user_id: string } | undefined);
-    if (!row) throw new ApiError(401, 'sign_in', 'Sign in to continue.');
-    return row.user_id;
+    const id = this.peek(t);
+    if (!id) throw new ApiError(401, 'sign_in', 'Sign in to continue.');
+    return id;
   }
 
   adminLogin(password: string) {

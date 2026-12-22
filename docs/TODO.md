@@ -1,9 +1,9 @@
 # TODO
 - [x] Research and critique
 - [x] Design system and plan
-- [ ] Backend: listings, home sections, OTP, orders, payments, notifications, dummy data, tests
-- [ ] CMS
-- [ ] Backend review and fixes
+- [x] Backend: listings, home sections, OTP, orders, payments, notifications, dummy data, tests
+- [x] CMS
+- [x] Backend review and fixes
 - [ ] KMP app: kit, data, screens
 - [ ] App review and fixes
 - [ ] Screenshot tests (360x640, 412x915, 200% text)

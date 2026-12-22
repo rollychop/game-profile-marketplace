@@ -38,7 +38,7 @@ export function buildServices(cfg: Config, channels: Channel[] = buildChannels(c
 export type Services = ReturnType<typeof buildServices>;
 
 export async function buildApp(s: Services, opts: { logger?: boolean } = {}) {
-  const app = Fastify({ logger: opts.logger ? { redact: ['req.headers.authorization', 'req.headers.cookie'] } : false, trustProxy: s.cfg.trustProxy, bodyLimit: 256 * 1024 });
+  const app = Fastify({ logger: opts.logger ? { redact: ['req.headers.authorization', 'req.headers.cookie'] } : false, trustProxy: s.cfg.trustProxy ? (_addr, hop) => hop < Number(s.cfg.trustProxy) : false, bodyLimit: 256 * 1024 });
 
   app.setErrorHandler((e: FastifyError | ApiError | ZodError, r, reply) => {
     if (e instanceof ApiError) {
@@ -60,7 +60,12 @@ export async function buildApp(s: Services, opts: { logger?: boolean } = {}) {
   });
 
   await app.register(cookie);
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  await app.register(rateLimit, {
+    max: 300, timeWindow: '1 minute',
+    allowList: (r) => r.url.startsWith('/media/'),
+    // Many phones share one carrier address, so signed-in buyers are counted one by one.
+    keyGenerator: (r) => s.auth.peek(/^Bearer (\S+)$/.exec(r.headers.authorization ?? '')?.[1]) ?? r.ip,
+  });
   await app.register(multipart, { limits: { fileSize: 12 * 1024 * 1024, files: 1 } });
 
   await app.register(fastifyStatic, { root: join(s.cfg.dataDir, 'media'), prefix: '/media/', maxAge: '365d', immutable: true });

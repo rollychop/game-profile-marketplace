@@ -18,10 +18,10 @@ const NEXT: Record<Status, Status[]> = {
   submitted: ['reserved', 'paid', 'cancelled', 'refund_due'],
   paid: ['ready', 'refund_due'],
   ready: ['completed', 'disputed', 'refund_due'],
-  completed: [],
+  completed: ['ready', 'refund_due'],
   disputed: ['ready', 'completed', 'refund_due'],
   expired: ['submitted', 'paid', 'refund_due'],
-  cancelled: ['paid', 'refund_due'],
+  cancelled: ['submitted', 'paid', 'refund_due'],
   refund_due: ['refunded'],
   refunded: [],
 };
@@ -31,9 +31,9 @@ const LATE_UTR_WINDOW = 24 * 3_600_000;
 
 interface Order {
   id: string; code: string; user_id: string; listing_id: number; amount: number; status: Status; holds: number; provider: string;
-  note: string; rejections: number; expires_at: number | null; credentials: string | null; revealed_at: number | null; created_at: number; updated_at: number;
+  experiment: string; variant: string; paid_at: number | null; note: string; rejections: number; expires_at: number | null; credentials: string | null; revealed_at: number | null; created_at: number; updated_at: number;
 }
-interface Payment { id: string; order_id: string; provider: string; ref: string; amount: number; status: string; utr: string | null; action: string }
+interface Payment { id: string; order_id: string; provider: string; ref: string; amount: number; received: number | null; status: string; utr: string | null; action: string }
 export interface Credentials { loginType: string; username: string; password: string; notes: string }
 
 const isUnique = (e: unknown, on: string) => (e as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE' && (e as Error).message.includes(on);
@@ -68,22 +68,29 @@ export class Orders {
     this.db.prepare('UPDATE orders SET status=?, holds=?, note=?, expires_at=?, updated_at=? WHERE id=?').run(to, holds ? 1 : 0, note, extra.expiresAt ?? null, now, o.id);
     this.db.prepare('INSERT INTO order_events (order_id,status,note,actor,at) VALUES (?,?,?,?,?)').run(o.id, to, note, actor, now);
     // Sold from the moment money is confirmed, back on sale if that order is refunded.
-    if (to === 'paid') this.db.prepare("UPDATE listings SET status='sold', updated_at=? WHERE id=?").run(now, o.listing_id);
+    if (to === 'paid') {
+      this.db.prepare("UPDATE listings SET status='sold', updated_at=? WHERE id=?").run(now, o.listing_id);
+      this.db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(now, o.id);
+    }
     Object.assign(o, { status: to, holds: holds ? 1 : 0, note, expires_at: extra.expiresAt ?? null });
   }
   private tell(o: Order, type: string, vars: Record<string, string> = {}) {
     this.notifications.notify(o.user_id, type, { order: o.code, ...vars }, `order/${o.id}`);
   }
 
+  private openOrder(userId: string, except = '') {
+    return this.db.prepare("SELECT * FROM orders WHERE user_id = ? AND id <> ? AND (status = 'reserved' OR (status = 'submitted' AND holds = 1))").get(userId, except) as Order | undefined;
+  }
+
   async create(userId: string, input: { listingId: number; expectedPrice: number }) {
     this.expireDue();
-    const open = this.db.prepare("SELECT * FROM orders WHERE user_id = ? AND status = 'reserved'").get(userId) as Order | undefined;
+    const open = this.openOrder(userId);
     if (open?.listing_id === input.listingId) return this.view(open);
-    if (open) throw new ApiError(409, 'open_order', 'You already have an unpaid order. Pay for it or cancel it first.', { orderId: open.id });
+    if (open) throw new ApiError(409, 'open_order', open.status === 'submitted' ? 'We are still checking your last payment. You can buy another one after that.' : 'You already have an unpaid order. Pay for it or cancel it first.', { orderId: open.id });
 
     const id = randomUUID();
     const code = `LD-${randomBytes(4).toString('hex').toUpperCase()}`;
-    const provider = this.payments.assign(userId);
+    const { provider, experiment, variant } = this.payments.assign(userId);
     const now = Date.now();
     const expiresAt = now + provider.holdMinutes * 60_000;
     const amount = this.db.transaction(() => {
@@ -92,8 +99,8 @@ export class Orders {
       if (l.status === 'sold') throw new ApiError(409, 'sold', 'Someone else bought this one. You were not charged.');
       if (l.price !== input.expectedPrice) throw new ApiError(409, 'price_changed', 'The price has changed. Please check it again.', { price: l.price });
       try {
-        this.db.prepare('INSERT INTO orders (id,code,user_id,listing_id,amount,status,holds,provider,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?,?,?)')
-          .run(id, code, userId, input.listingId, l.price, 'reserved', provider.id, expiresAt, now, now);
+        this.db.prepare('INSERT INTO orders (id,code,user_id,listing_id,amount,status,holds,provider,experiment,variant,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?)')
+          .run(id, code, userId, input.listingId, l.price, 'reserved', provider.id, experiment, variant, expiresAt, now, now);
       } catch (e) {
         if (isUnique(e, 'orders.listing_id')) throw new ApiError(409, 'reserved', 'Someone is paying for this right now. Try again in a few minutes.');
         if (isUnique(e, 'orders.user_id')) throw new ApiError(409, 'open_order', 'You already have an unpaid order.');
@@ -125,18 +132,19 @@ export class Orders {
       if (!p) throw notFound('Payment');
       const fresh = this.db.prepare('INSERT OR IGNORE INTO webhook_events VALUES (?, ?, ?)').run(providerId, e.eventId, Date.now()).changes;
       if (!fresh || p.status === 'paid') return;
-      this.db.prepare('UPDATE payments SET status=?, updated_at=? WHERE id=?').run(e.status, Date.now(), p.id);
+      this.db.prepare('UPDATE payments SET status=?, received=?, updated_at=? WHERE id=?').run(e.status, e.status === 'paid' ? e.amount : null, Date.now(), p.id);
       const o = this.byId(p.order_id);
       if (e.status === 'failed') {
         this.db.prepare('INSERT INTO order_events (order_id,status,note,actor,at) VALUES (?,?,?,?,?)').run(o.id, 'payment_failed', 'The payment did not go through. You can try again.', providerId, Date.now());
         return;
       }
-      if (e.amount !== p.amount) return this.refundDue(o, providerId, `We received ₹${e.amount} instead of ₹${p.amount}, so we are returning it.`);
-      this.markPaid(o, providerId);
+      this.settle(o, e.amount, providerId);
     })();
   }
 
-  private markPaid(o: Order, actor: string) {
+  /** Money is confirmed. It either buys the profile or goes back. */
+  private settle(o: Order, received: number, actor: string) {
+    if (received !== o.amount) return this.refundDue(o, actor, `We received ₹${received} instead of ₹${o.amount}, so we are returning it.`);
     if (!this.listingFree(o)) return this.refundDue(o, actor, 'This profile sold before your payment arrived.');
     this.move(o, 'paid', actor);
     this.tell(o, 'order_paid');
@@ -146,6 +154,10 @@ export class Orders {
     this.tell(o, 'refund_due', { reason });
   }
 
+  private lateUtrOk(o: Order) {
+    return ['expired', 'cancelled'].includes(o.status) && o.rejections < 2 && Date.now() - o.created_at < LATE_UTR_WINDOW;
+  }
+
   submitUtr(id: string, userId: string, utr: string) {
     if (!UTR.test(utr)) throw new ApiError(400, 'utr_format', 'A UTR is 12 digits.');
     return this.db.transaction(() => {
@@ -153,8 +165,8 @@ export class Orders {
       if (this.payments.get(o.provider).kind !== 'manual') throw new ApiError(409, 'bad_state', 'This order does not use a UTR.');
       const p = this.payment(o.id);
       if (o.status === 'submitted' && p.utr === utr) return this.view(o);
-      if (o.status === 'expired' && Date.now() - o.created_at > LATE_UTR_WINDOW) throw new ApiError(409, 'too_late', 'This order is too old. Please contact support.');
-      const free = this.listingFree(o);
+      if (o.status !== 'reserved' && !this.lateUtrOk(o)) throw new ApiError(409, 'too_late', 'This order can no longer take a UTR. Please contact support.');
+      const free = this.listingFree(o) && !this.openOrder(userId, o.id);
       this.move(o, 'submitted', 'buyer', '', { holds: free });
       const now = Date.now();
       try {
@@ -219,7 +231,8 @@ export class Orders {
     return {
       id: o.id, code: o.code, amount: o.amount, status: o.status, note: o.note, provider: o.provider, createdAt: o.created_at, expiresAt: o.expires_at,
       listing: this.listings.cardById(o.listing_id),
-      payment: p && (o.status === 'reserved' || (manual && o.status === 'expired')) ? (JSON.parse(p.action) as PaymentAction) : null,
+      canSubmitUtr: manual && (o.status === 'reserved' || this.lateUtrOk(o)),
+      payment: p && o.status === 'reserved' ? (JSON.parse(p.action) as PaymentAction) : null,
       utrLast4: p?.utr ? p.utr.slice(-4) : null,
       handoverHours: this.settings.get('general').handoverHours,
       hasLogin: !!o.credentials && ['ready', 'completed', 'disputed'].includes(o.status),
@@ -233,18 +246,32 @@ export class Orders {
     const rows = this.db.prepare(`SELECT o.*, u.identifier FROM orders o JOIN users u ON u.id = o.user_id ${status ? 'WHERE o.status = ?' : ''} ORDER BY o.updated_at DESC LIMIT 200`)
       .all(...(status ? [status] : [])) as (Order & { identifier: string })[];
     return rows.map((o) => {
-      const utr = (this.payment(o.id) as Payment | undefined)?.utr ?? null;
+      const p = this.payment(o.id) as Payment | undefined;
+      const utr = p?.utr ?? null;
       const reused = utr ? (this.db.prepare('SELECT count(*) n FROM payments WHERE utr = ? AND order_id <> ?').get(utr, o.id) as { n: number }).n > 0 : false;
-      return { ...this.view(o), payment: undefined, buyer: o.identifier, utr, utrReused: reused, revealedAt: o.revealed_at, listingFree: this.listingFree(o) };
+      return { ...this.view(o), payment: undefined, buyer: o.identifier, received: p?.received ?? null, utr, utrReused: reused, revealedAt: o.revealed_at, listingFree: this.listingFree(o) };
     });
   }
 
-  approve(id: string) {
+  /** `utr` is what the admin was looking at, so an old tab cannot approve a newer claim. */
+  approve(id: string, utr: string, received: number) {
     this.db.transaction(() => {
       const o = this.byId(id);
       if (o.status !== 'submitted') throw new ApiError(409, 'bad_state', 'There is no payment to approve on this order.');
-      this.db.prepare("UPDATE payments SET status='paid', updated_at=? WHERE id=?").run(Date.now(), this.payment(id).id);
-      this.markPaid(o, 'admin');
+      const p = this.payment(id);
+      if (p.utr !== utr) throw new ApiError(409, 'stale', 'The buyer sent a different UTR. Refresh the page and check again.');
+      this.db.prepare("UPDATE payments SET status='paid', received=?, updated_at=? WHERE id=?").run(received, Date.now(), p.id);
+      this.settle(o, received, 'admin');
+    })();
+  }
+
+  /** For money that arrived on an order that already ended. */
+  recordPayment(id: string, received: number) {
+    this.db.transaction(() => {
+      const o = this.byId(id);
+      if (!['expired', 'cancelled'].includes(o.status)) throw new ApiError(409, 'bad_state', 'This is only for expired or cancelled orders.');
+      this.db.prepare("UPDATE payments SET status='paid', received=?, updated_at=? WHERE id=?").run(received, Date.now(), this.payment(id).id);
+      this.settle(o, received, 'admin');
     })();
   }
 
@@ -255,7 +282,7 @@ export class Orders {
       if (o.status !== 'submitted') throw new ApiError(409, 'bad_state', 'There is no payment to reject on this order.');
       this.db.prepare("UPDATE payments SET status='rejected', updated_at=? WHERE id=?").run(Date.now(), this.payment(id).id);
       this.db.prepare('UPDATE orders SET rejections = rejections + 1 WHERE id = ?').run(id);
-      const busy = this.db.prepare("SELECT 1 FROM orders WHERE user_id = ? AND status = 'reserved' AND id <> ?").get(o.user_id, id);
+      const busy = this.openOrder(o.user_id, id);
       if (o.rejections > 0 || !o.holds || busy) {
         this.move(o, 'cancelled', 'admin', reason);
         this.tell(o, 'order_cancelled', { reason });
@@ -269,7 +296,7 @@ export class Orders {
   deliver(id: string, c: Credentials) {
     this.db.transaction(() => {
       const o = this.byId(id);
-      if (!['paid', 'ready', 'disputed'].includes(o.status)) throw new ApiError(409, 'bad_state', 'Only paid orders can get a login.');
+      if (!['paid', 'ready', 'disputed', 'completed'].includes(o.status)) throw new ApiError(409, 'bad_state', 'Only paid orders can get a login.');
       this.db.prepare('UPDATE orders SET credentials = ? WHERE id = ?').run(encrypt(this.cfg.secret, id, JSON.stringify(c)), id);
       if (o.status !== 'ready') this.move(o, 'ready', 'admin');
       this.tell(o, 'order_ready');
@@ -279,10 +306,9 @@ export class Orders {
   refund(id: string, reason: string, relist: boolean) {
     this.db.transaction(() => {
       const o = this.byId(id);
-      if (!['paid', 'ready', 'disputed', 'submitted'].includes(o.status)) throw new ApiError(409, 'bad_state', 'This order cannot be refunded.');
-      const sold = o.status !== 'submitted';
+      if (!['paid', 'ready', 'disputed', 'completed'].includes(o.status)) throw new ApiError(409, 'bad_state', 'Only a confirmed payment can be refunded.');
       this.refundDue(o, 'admin', reason);
-      if (sold) this.db.prepare('UPDATE listings SET status = ?, updated_at = ? WHERE id = ?').run(relist ? 'live' : 'archived', Date.now(), o.listing_id);
+      this.db.prepare('UPDATE listings SET status = ?, updated_at = ? WHERE id = ?').run(relist ? 'live' : 'archived', Date.now(), o.listing_id);
     })();
   }
 
@@ -314,7 +340,9 @@ export class Orders {
       disputes: n("SELECT count(*) n FROM orders WHERE status = 'disputed'"),
       refunds: n("SELECT count(*) n FROM orders WHERE status = 'refund_due'"),
       revenue: n(`SELECT sum(amount) n FROM orders WHERE status IN ${paid}`),
-      variants: this.db.prepare(`SELECT provider, count(*) checkouts, coalesce(sum(status IN ${paid}), 0) paid FROM orders GROUP BY provider`).all(),
+      // Buyers, not orders, in the running test only. Buyers moved to another method by the kill switch are left out.
+      variants: this.db.prepare(`SELECT variant, count(DISTINCT user_id) buyers, count(DISTINCT CASE WHEN paid_at IS NOT NULL THEN user_id END) paid
+        FROM orders WHERE experiment = ? AND variant = provider GROUP BY variant`).all(this.settings.get('payments').experiment),
     };
   }
 }

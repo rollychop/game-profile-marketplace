@@ -1,5 +1,5 @@
 # Handoff
-Updated 2026-12-22. State: research done, backend next.
+Updated 2026-12-22. State: backend and CMS done and reviewed (21 tests). App next.
 
 ## Decisions
 - Buyers pay in the app. Fake hosted gateway and UPI QR + UTR now; Razorpay or PhonePe later through `PaymentProvider`. Sticky A/B per user, set in the CMS.

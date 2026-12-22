@@ -7,6 +7,7 @@ export type ChannelId = 'push' | 'email' | 'sms' | 'whatsapp';
 export interface Outgoing { target: string; type: string; title: string; body: string; link: string | null }
 /** Thrown when the address itself is dead, so retrying is pointless. */
 export class GoneError extends Error {}
+export class OffError extends Error {}
 
 export interface Channel {
   readonly id: ChannelId;
@@ -51,7 +52,7 @@ class Push implements Channel {
 class Email implements Channel {
   readonly id = 'email';
   private transport?: Transporter;
-  constructor(url: string | undefined, private from: string | undefined) { if (url && from) this.transport = nodemailer.createTransport(url); }
+  constructor(url: string | undefined, private from: string | undefined) { if (url && from) this.transport = nodemailer.createTransport(url, { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 } as object); }
   configured() { return !!this.transport; }
   async send(m: Outgoing) { await this.transport!.sendMail({ from: this.from, to: m.target, subject: m.title, text: m.body }); }
 }

@@ -39,7 +39,7 @@ beforeEach(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'loadout-'));
   sent = []; pushFails = false;
   const push: Channel = { id: 'push', configured: () => true, send: async (m) => { if (pushFails) throw new Error('down'); sent.push(m); } };
-  s = buildServices(loadConfig({ DATA_DIR: dir, DB_PATH: ':memory:' }), [push]);
+  s = buildServices(loadConfig({ NODE_ENV: 'development', DATA_DIR: dir, DB_PATH: ':memory:' }), [push]);
   app = await buildApp(s);
 });
 
@@ -147,7 +147,8 @@ describe('UPI and UTR', () => {
     s.orders.reject(o1.id, 'Still not there.');
     expect(status(o1.id)).toBe('cancelled');
     await utr(b, o2.id, '123456789014');
-    s.orders.approve(o2.id);
+    expect(() => s.orders.approve(o2.id, '123456789012', 4499)).toThrow(/different UTR/);
+    s.orders.approve(o2.id, '123456789014', 4499);
     expect(status(o2.id)).toBe('paid');
   });
   it('reviews a late UTR and refunds when the ID is gone', async () => {
@@ -158,8 +159,67 @@ describe('UPI and UTR', () => {
     const o2 = J(await buy(b, id));
     expect(J(await utr(a, o1.id, '123456789012')).status).toBe('submitted');
     expect(status(o2.id)).toBe('reserved');
-    s.orders.approve(o1.id);
+    s.orders.approve(o1.id, '123456789012', 4499);
     expect(status(o1.id)).toBe('refund_due');
+  });
+});
+
+describe('review fixes', () => {
+  const utr = (h: any, id: string, v: string) => app.inject({ method: 'POST', url: `/v1/orders/${id}/utr`, headers: h, payload: { utr: v } });
+  it('lets one buyer hold only one ID, even with a UTR sent', async () => {
+    only('upi_manual');
+    const a = await signIn('a@example.com');
+    const o = J(await buy(a, listing()));
+    await utr(a, o.id, '123456789012');
+    expect(code(await buy(a, listing()))).toBe('open_order');
+  });
+  it('takes money that lands after a cancel, and shows the real refund', async () => {
+    only('upi_manual');
+    const a = await signIn('a@example.com');
+    const o = J(await buy(a, listing()));
+    const c = J(await app.inject({ method: 'POST', url: `/v1/orders/${o.id}/cancel`, headers: a }));
+    expect(c.canSubmitUtr).toBe(true);
+    await utr(a, o.id, '123456789012');
+    s.orders.approve(o.id, '123456789012', 10);
+    expect(s.orders.adminList('refund_due')[0]).toMatchObject({ received: 10 });
+  });
+  it('refunds after completion and lets a sold listing be archived', async () => {
+    only('fake');
+    const id = listing(); const a = await signIn('a@example.com');
+    const o = J(await buy(a, id));
+    await gateway(o);
+    s.orders.deliver(o.id, { loginType: 'x', username: 'u', password: 'p', notes: '' });
+    await app.inject({ method: 'POST', url: `/v1/orders/${o.id}/finish`, headers: a, payload: { works: true } });
+    const save = (st: string) => { const l = s.listings.adminGet(id); return s.listings.save(listingInput.parse({ ...l, images: [{ id: 'a'.repeat(32), w: 1, h: 1 }], status: st }), id); };
+    expect(() => save('live')).toThrow(/sold/);
+    save('archived');
+    s.orders.refund(o.id, 'Recovered by the old owner', false);
+    expect(status(o.id)).toBe('refund_due');
+    expect((s.orders.stats().variants as any)[0]).toMatchObject({ buyers: 1, paid: 1 });
+  });
+  it('caps guesses per day across new codes', () => {
+    const t0 = Date.now(); let n = 0;
+    for (let i = 0; i < 8; i++) {
+      const at = t0 + i * 31_000;
+      try { const r = s.auth.request('a@example.com', at) as any; const bad = r.devCode === '000000' ? '1' : '000000'; for (let k = 0; k < 5; k++) { try { s.auth.verify('a@example.com', bad, at); } catch (e: any) { if (e.code === 'code_wrong') n++; } } } catch { /* capped */ }
+    }
+    expect(n).toBe(15);
+  });
+  it('keeps devices when push is not configured', async () => {
+    s.db.prepare("INSERT INTO devices VALUES ('tok', NULL, 'android', 1)").run();
+    s.notifications.broadcast({ title: 'x', body: 'y' }, null);
+    (s.notifications.channels[0] as any).configured = () => false;
+    await s.notifications.drain();
+    expect(s.db.prepare('SELECT count(*) n FROM devices').get()).toEqual({ n: 1 });
+  });
+  it('does not count images against the API limit', async () => {
+    for (let i = 0; i < 320; i++) await app.inject('/media/x.webp');
+    expect((await app.inject('/v1/config')).statusCode).toBe(200);
+  });
+  it('refuses unsafe production settings', () => {
+    const env = { DATA_DIR: mkdtempSync(join(tmpdir(), 'l-')), APP_SECRET: 'x'.repeat(32), ADMIN_PASSWORD: 'y'.repeat(12) };
+    expect(() => loadConfig(env, [])).toThrow(/PUBLIC_URL/);
+    expect(loadConfig({ ...env, PUBLIC_URL: 'https://a.example' }, []).production).toBe(true);
   });
 });
 
@@ -167,15 +227,15 @@ describe('A/B split', () => {
   it('is sticky, follows weights and respects the kill switch', () => {
     const set = (f: number, u: number, on = true) => s.settings.set('payments', { experiment: 'x', providers: { fake: { enabled: on, weight: f }, upi_manual: { enabled: true, weight: u } }, upi: { payeeName: 'T', vpa: 'test@example', reviewHours: 2 } });
     set(80, 20);
-    const picks = Array.from({ length: 1000 }, (_, i) => s.payments.assign(`u${i}`).id);
+    const picks = Array.from({ length: 1000 }, (_, i) => s.payments.assign(`u${i}`).provider.id);
     const fake = picks.filter((p) => p === 'fake').length;
     expect(fake).toBeGreaterThan(740); expect(fake).toBeLessThan(860);
     set(1, 99);
-    expect(picks.every((p, i) => s.payments.assign(`u${i}`).id === p)).toBe(true);
+    expect(picks.every((p, i) => s.payments.assign(`u${i}`).provider.id === p)).toBe(true);
     set(80, 20, false);
-    expect(s.payments.assign(`u${picks.indexOf('fake')}`).id).toBe('upi_manual');
+    expect(s.payments.assign(`u${picks.indexOf('fake')}`).provider.id).toBe('upi_manual');
     set(80, 20);
-    expect(s.payments.assign(`u${picks.indexOf('fake')}`).id).toBe('fake');
+    expect(s.payments.assign(`u${picks.indexOf('fake')}`).provider.id).toBe('fake');
   });
 });
 

@@ -49,7 +49,8 @@ export async function adminRoutes(app: FastifyInstance, { s }: { s: Services }) 
   });
 
   app.get('/orders', async (r) => ({ items: s.orders.adminList(z.object({ status: z.string().optional() }).parse(r.query).status) }));
-  app.post('/orders/:id/approve', async (r) => { const { id } = uid.parse(r.params); s.orders.approve(id); audit('order.approve', id); return { ok: true }; });
+  app.post('/orders/:id/approve', async (r) => { const { id } = uid.parse(r.params); const b = z.object({ utr: z.string(), received: z.number().int().positive() }).parse(r.body); s.orders.approve(id, b.utr, b.received); audit('order.approve', id, `${b.utr} ${b.received}`); return { ok: true }; });
+  app.post('/orders/:id/record-payment', async (r) => { const { id } = uid.parse(r.params); const b = z.object({ received: z.number().int().positive() }).parse(r.body); s.orders.recordPayment(id, b.received); audit('order.record_payment', id, String(b.received)); return { ok: true }; });
   app.post('/orders/:id/reject', async (r) => { const { id } = uid.parse(r.params); const b = reason.parse(r.body); s.orders.reject(id, b.reason); audit('order.reject', id, b.reason); return { ok: true }; });
   app.post('/orders/:id/deliver', async (r) => {
     const { id } = uid.parse(r.params);

@@ -1,14 +1,15 @@
 import type { DB } from '../db.js';
 import type { Settings } from '../settings.js';
-import { GoneError, type Channel, type ChannelId, type Outgoing } from './channels.js';
+import { GoneError, OffError, type Channel, type ChannelId, type Outgoing } from './channels.js';
 import { templates, type Message } from './templates.js';
 
 const MAX_ATTEMPTS = 5;
+const CODE_LIFE = 5 * 60_000;
 /** Codes are secrets, so they are wiped from the queue as soon as they are sent. */
 const SECRET_TYPES = new Set(['otp']);
 
 export class Notifications {
-  private busy = false;
+  private busy = new Set<ChannelId>();
   constructor(private db: DB, private settings: Settings, readonly channels: Channel[]) {}
 
   private queue(channel: ChannelId, target: string, type: string, m: Message, link: string | null, now: number) {
@@ -34,6 +35,7 @@ export class Notifications {
   }
 
   sendCode(kind: 'email' | 'phone', identifier: string, code: string) {
+    this.db.prepare("UPDATE deliveries SET status='failed', error='Replaced by a newer code', title='', body='' WHERE type='otp' AND status='queued' AND target=?").run(identifier);
     this.queue(kind === 'email' ? 'email' : 'sms', identifier, 'otp', templates.otp!({ code }), null, Date.now());
   }
 
@@ -51,28 +53,36 @@ export class Notifications {
     })();
   }
 
-  /** Sends what is due. Failures back off: 30s, 1m, 2m, 4m, then "failed". */
+  /** Sends what is due, one queue per channel so a slow one holds up nobody else. Failures back off: 30s, 1m, 2m, 4m, then "failed". */
   async drain(now = Date.now()) {
-    if (this.busy) return;
-    this.busy = true;
+    this.db.prepare("UPDATE deliveries SET status='failed', error='Code expired', title='', body='' WHERE type='otp' AND status='queued' AND created_at < ?").run(now - CODE_LIFE);
+    await Promise.all(this.channels.map((c) => this.drainChannel(c, now)));
+  }
+
+  private async drainChannel(channel: Channel, now: number) {
+    if (this.busy.has(channel.id)) return;
+    this.busy.add(channel.id);
     try {
-      const due = this.db.prepare("SELECT * FROM deliveries WHERE status = 'queued' AND next_at <= ? ORDER BY id LIMIT 50").all(now) as (Outgoing & { id: number; channel: ChannelId; attempts: number })[];
-      await Promise.all(due.map(async (d) => {
-        const channel = this.channels.find((c) => c.id === d.channel);
-        try {
-          if (!channel?.configured()) throw new GoneError('Channel is not set up');
-          await channel.send(d);
-          this.db.prepare(`UPDATE deliveries SET status='sent', attempts=attempts+1, error=NULL ${SECRET_TYPES.has(d.type) ? ", title='', body=''" : ''} WHERE id=?`).run(d.id);
-        } catch (e) {
-          const attempts = d.attempts + 1;
-          const dead = e instanceof GoneError || attempts >= MAX_ATTEMPTS;
-          this.db.prepare(`UPDATE deliveries SET status=?, attempts=?, error=?, next_at=? ${dead && SECRET_TYPES.has(d.type) ? ", title='', body=''" : ''} WHERE id=?`)
-            .run(dead ? 'failed' : 'queued', attempts, String((e as Error).message).slice(0, 200), now + 15_000 * 2 ** attempts, d.id);
-          if (e instanceof GoneError && d.channel === 'push') this.db.prepare('DELETE FROM devices WHERE token = ?').run(d.target);
-        }
-      }));
+      const due = this.db.prepare("SELECT * FROM deliveries WHERE status = 'queued' AND channel = ? AND next_at <= ? ORDER BY type = 'broadcast', type <> 'otp', id LIMIT 50")
+        .all(channel.id, now) as (Outgoing & { id: number; attempts: number })[];
+      await Promise.all(due.map((d) => this.deliver(channel, d, now)));
     } finally {
-      this.busy = false;
+      this.busy.delete(channel.id);
+    }
+  }
+
+  private async deliver(channel: Channel, d: Outgoing & { id: number; attempts: number }, now: number) {
+    const wipe = SECRET_TYPES.has(d.type) ? ", title='', body=''" : '';
+    try {
+      if (!channel.configured()) throw new OffError('Channel is not set up');
+      await channel.send(d);
+      this.db.prepare(`UPDATE deliveries SET status='sent', attempts=attempts+1, error=NULL ${wipe} WHERE id=?`).run(d.id);
+    } catch (e) {
+      const attempts = d.attempts + 1;
+      const dead = e instanceof GoneError || e instanceof OffError || attempts >= MAX_ATTEMPTS;
+      this.db.prepare(`UPDATE deliveries SET status=?, attempts=?, error=?, next_at=? ${dead ? wipe : ''} WHERE id=?`)
+        .run(dead ? 'failed' : 'queued', attempts, String((e as Error).message).slice(0, 200), now + 15_000 * 2 ** attempts, d.id);
+      if (e instanceof GoneError && channel.id === 'push') this.db.prepare('DELETE FROM devices WHERE token = ?').run(d.target);
     }
   }
 }

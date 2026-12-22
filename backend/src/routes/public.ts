@@ -25,8 +25,9 @@ export async function publicRoutes(app: FastifyInstance, { s }: { s: Services })
   app.get('/listings', async (r) => s.listings.search(listingQuery.parse(r.query)));
   app.get('/listings/:id', async (r) => s.listings.detail(idParam.parse(r.params).id));
 
-  app.post('/auth/code', tight(6), async (r) => s.auth.request(z.object({ identifier: z.string().max(120) }).parse(r.body).identifier));
-  app.post('/auth/verify', tight(12), async (r) => {
+  const byIp = (max: number) => ({ config: { rateLimit: { max, timeWindow: '1 minute', keyGenerator: (r: FastifyRequest) => r.ip } } });
+  app.post('/auth/code', byIp(6), async (r) => s.auth.request(z.object({ identifier: z.string().max(120) }).parse(r.body).identifier));
+  app.post('/auth/verify', byIp(12), async (r) => {
     const b = z.object({ identifier: z.string().max(120), code: z.string().regex(/^\d{6}$/) }).parse(r.body);
     return s.auth.verify(b.identifier, b.code);
   });

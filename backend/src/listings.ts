@@ -169,7 +169,11 @@ export class Listings {
     const attrs = Object.fromEntries(g.fields.filter((f) => input.attrs[f.key] !== undefined).map((f) => [f.key, input.attrs[f.key]!]));
     return this.db.transaction(() => {
       const old = id ? this.row(id) : undefined;
-      if (old?.held && (input.status !== old.status || input.game !== old.game)) throw new ApiError(409, 'held', 'A buyer is holding this listing. Finish or cancel that order first.');
+      if (old?.held && (input.status !== old.status || input.game !== old.game)) {
+        const done = !!this.db.prepare("SELECT 1 FROM orders WHERE listing_id = ? AND holds = 1 AND status = 'completed'").get(old.id);
+        if (!done) throw new ApiError(409, 'held', 'A buyer is holding this listing. Finish or cancel that order first.');
+        if (input.status !== 'archived' && input.status !== 'sold') throw new ApiError(409, 'held', 'This was sold. Refund the order if you want to sell it again.');
+      }
       const code = old && old.game === input.game ? old.code : null;
       const v = {
         game: input.game, title: input.title, description: input.description, price: input.price, mrp: input.mrp, status: input.status,

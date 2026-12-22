@@ -48,8 +48,8 @@ async function overview(_, s) {
       tile(s.live, 'Live listings', '#/listings'), tile(rupees(s.revenue), 'Paid sales', '#/orders')),
     h('p', {}),
     s.variants.length > 0 && h('div', { className: 'card' }, h('h2', {}, 'Checkout test'), h('div', { className: 'scroll' }, h('table', {},
-      h('tr', {}, ['Payment method', 'Checkouts', 'Paid', 'Rate'].map((t) => h('th', {}, t))),
-      s.variants.map((v) => h('tr', {}, h('td', {}, meta.providers.find((p) => p.id === v.provider)?.label ?? v.provider), h('td', {}, v.checkouts), h('td', {}, v.paid), h('td', {}, `${Math.round((v.paid / v.checkouts) * 100)}%`)))))),
+      h('tr', {}, ['Payment method', 'Buyers', 'Paid', 'Rate'].map((t) => h('th', {}, t))),
+      s.variants.map((v) => h('tr', {}, h('td', {}, meta.providers.find((p) => p.id === v.variant)?.label ?? v.variant), h('td', {}, v.buyers), h('td', {}, v.paid), h('td', {}, `${Math.round((v.paid / v.buyers) * 100)}%`)))))),
   ];
 }
 
@@ -152,15 +152,23 @@ async function orders(status = '') {
   const done = (text) => { toast(text); render(); };
   const why = (title, ok) => ask(title, () => { const t = h('textarea', { required: true, minLength: 3, maxLength: 300 }); return { body: field('Reason the buyer will see', t), value: () => t.value }; }, ok, true);
 
+  const askReceived = (o, text) => ask('Is this money in your bank account?', () => {
+    const n = h('input', { type: 'number', min: 1, step: 1, required: true, value: o.amount });
+    return { body: h('div', { className: 'stack' }, h('p', {}, text), field('Amount received (₹)', n, `The order is ${rupees(o.amount)}. Any other amount starts a refund.`)), value: () => Number(n.value) };
+  }, 'Yes, I can see it');
   const buttons = (o) => {
     const b = [];
+    if (['expired', 'cancelled'].includes(o.status)) b.push(h('button', { onclick: act(async () => {
+      const received = await askReceived(o, 'Use this only if the money really arrived after the order ended.');
+      if (received) { await api('POST', `/orders/${o.id}/record-payment`, { received }); done('Payment recorded'); }
+    }) }, 'Payment arrived anyway'));
     if (o.status === 'submitted') b.push(
       h('button', { className: 'go', onclick: act(async () => {
-        const yes = await ask('Is this money in your bank account?', () => ({ body: h('p', {}, `Find UTR ${o.utr} for ${rupees(o.amount)} in your bank statement. A screenshot from the buyer is not proof.`), value: () => true }), 'Yes, I can see it');
-        if (yes) { await api('POST', `/orders/${o.id}/approve`); done('Payment approved'); }
+        const received = await askReceived(o, `Find UTR ${o.utr} in your bank statement. A screenshot from the buyer is not proof.`);
+        if (received) { await api('POST', `/orders/${o.id}/approve`, { utr: o.utr, received }); done(received === o.amount ? 'Payment approved' : 'Wrong amount, refund started'); }
       }) }, 'Approve payment'),
       h('button', { className: 'danger', onclick: act(async () => { const reason = await why('Reject this payment', 'Reject'); if (reason) { await api('POST', `/orders/${o.id}/reject`, { reason }); done('Payment rejected'); } }) }, 'Reject'));
-    if (['paid', 'ready', 'disputed'].includes(o.status)) b.push(
+    if (['paid', 'ready', 'disputed', 'completed'].includes(o.status)) b.push(
       h('button', { className: o.status === 'paid' ? 'go' : '', onclick: act(async () => {
         const c = await ask(`Send login for ${o.code}`, () => {
           const type = select(o.listing.loginTypes[0], meta.loginTypes), u = h('input', { required: true, autocomplete: 'off' }), p = h('input', { required: true, autocomplete: 'off' }), n = h('textarea', { maxLength: 1000 });
@@ -169,11 +177,11 @@ async function orders(status = '') {
         if (c) { await api('POST', `/orders/${o.id}/deliver`, c); done('Login sent'); }
       }) }, o.status === 'paid' ? 'Send login' : 'Send new login'));
     if (o.status === 'disputed') b.push(h('button', { onclick: act(async () => { await api('POST', `/orders/${o.id}/close`); done('Closed'); }) }, 'Problem solved'));
-    if (['submitted', 'paid', 'ready', 'disputed'].includes(o.status)) b.push(h('button', { className: 'danger', onclick: act(async () => {
+    if (['paid', 'ready', 'disputed', 'completed'].includes(o.status)) b.push(h('button', { className: 'danger', onclick: act(async () => {
       const r = await ask('Refund this order', () => { const t = h('textarea', { required: true, minLength: 3, maxLength: 300 }), again = h('input', { type: 'checkbox' }); return { body: h('div', { className: 'stack' }, field('Reason the buyer will see', t), h('label', { className: 'check' }, again, 'Put the listing back on sale')), value: () => ({ reason: t.value, relist: again.checked }) }; }, 'Start refund', true);
       if (r) { await api('POST', `/orders/${o.id}/refund`, r); done('Refund started'); }
     }) }, 'Refund'));
-    if (o.status === 'refund_due') b.push(h('button', { className: 'go', onclick: act(async () => { if (await ask('Have you sent the money back?', () => ({ body: h('p', {}, `${rupees(o.amount)} to ${o.buyer}.`), value: () => true }), 'Yes, sent')) { await api('POST', `/orders/${o.id}/refunded`); done('Marked as refunded'); } }) }, 'Mark refund sent'));
+    if (o.status === 'refund_due') b.push(h('button', { className: 'go', onclick: act(async () => { if (await ask('Have you sent the money back?', () => ({ body: h('p', {}, `${rupees(o.received ?? o.amount)} to ${o.buyer}.`), value: () => true }), 'Yes, sent')) { await api('POST', `/orders/${o.id}/refunded`); done('Marked as refunded'); } }) }, 'Mark refund sent'));
     return b;
   };
 
@@ -187,6 +195,7 @@ async function orders(status = '') {
       o.utr && h('p', {}, 'UTR ', h('code', {}, o.utr), o.utrReused && h('span', { className: 'err' }, '  This UTR was used on another order.')),
       o.status === 'submitted' && !o.listingFree && h('p', { className: 'err' }, 'This profile has gone to someone else. Approving starts a refund.'),
       o.note && h('p', {}, o.note),
+      o.status === 'refund_due' && h('p', {}, h('b', {}, `Send back ${rupees(o.received ?? o.amount)}`)),
       o.revealedAt && h('p', { className: 'muted small' }, `Buyer opened the login ${when(o.revealedAt)}`),
       h('div', { className: 'row' }, buttons(o)))),
   ];
@@ -270,9 +279,9 @@ async function notify() {
       const r = await api('POST', '/broadcast', { title: title.value, body: body.value, link: link.value ? `listing/${link.value}` : null });
       toast(`Sent to ${r.users} inboxes and ${r.devices} phones`); e.target.reset();
     }) }, h('h2', {}, 'Message everyone'), field('Title', title), field('Message', body), field('Listing number to open', link, 'Optional'), h('button', { className: 'go' }, 'Send')),
-    h('div', { className: 'card' }, h('h2', {}, 'What goes where'), h('p', { className: 'muted small' }, 'Every message also lands in the app inbox. A channel that is not set up sends nothing.'),
+    h('div', { className: 'card' }, h('h2', {}, 'What goes where'), h('p', { className: 'muted small' }, 'Every message also lands in the app inbox. A channel that is not set up sends nothing. Sign-in codes always go by email or SMS.'),
       h('div', { className: 'scroll' }, h('table', {}, h('tr', {}, h('th', {}, 'Message'), meta.channels.map((c) => h('th', {}, `${c.id}${c.configured ? '' : ' (not set up)'}`))),
-        Object.entries(v).map(([k, row]) => h('tr', {}, h('td', {}, names[k] ?? k), meta.channels.map((c) => h('td', {}, h('input', { type: 'checkbox', checked: row[c.id], ariaLabel: `${names[k] ?? k} by ${c.id}`, onchange: (e) => (row[c.id] = e.target.checked) }))))))),
+        Object.entries(v).map(([k, row]) => h('tr', {}, h('td', {}, names[k] ?? k), meta.channels.map((c) => h('td', {}, h('input', { type: 'checkbox', checked: row[c.id], disabled: k === 'otp' || (k === 'broadcast' && c.id !== 'push'), ariaLabel: `${names[k] ?? k} by ${c.id}`, onchange: (e) => (row[c.id] = e.target.checked) }))))))),
       h('p', {}), h('button', { className: 'go', onclick: act(async () => { await api('PUT', '/settings/notifications', { value: v }); toast('Saved'); }) }, 'Save channels')),
     h('div', { className: 'card' }, h('h2', {}, 'Recent sends'), items.length ? h('div', { className: 'scroll' }, h('table', {}, h('tr', {}, ['When', 'Channel', 'Message', 'Result'].map((t) => h('th', {}, t))), items.map((d) => h('tr', {}, h('td', {}, when(d.createdAt)), h('td', {}, d.channel), h('td', {}, names[d.type] ?? d.type), h('td', {}, d.status === 'skipped' ? 'not set up' : d.status, d.error && ` (${d.error})`))))) : h('p', { className: 'muted' }, 'Nothing sent yet.')),
   ];

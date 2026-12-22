@@ -16,24 +16,26 @@ CREATE INDEX listings_browse ON listings(status, game, created_at DESC);
 CREATE TABLE users (id TEXT PRIMARY KEY, identifier TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE otps (identifier TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, sent_at INTEGER NOT NULL);
+-- Counts survive a new code, so asking again does not buy more guesses.
+CREATE TABLE otp_limits (identifier TEXT PRIMARY KEY, day INTEGER NOT NULL, sends INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT, admin INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE devices (token TEXT PRIMARY KEY, user_id TEXT, platform TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE orders (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL REFERENCES users(id),
   listing_id INTEGER NOT NULL REFERENCES listings(id), amount INTEGER NOT NULL, status TEXT NOT NULL,
-  holds INTEGER NOT NULL, provider TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', rejections INTEGER NOT NULL DEFAULT 0,
+  holds INTEGER NOT NULL, provider TEXT NOT NULL, experiment TEXT NOT NULL, variant TEXT NOT NULL, paid_at INTEGER, note TEXT NOT NULL DEFAULT '', rejections INTEGER NOT NULL DEFAULT 0,
   expires_at INTEGER, credentials TEXT, revealed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
--- The database itself guarantees one holder per listing and one unpaid hold per buyer.
+-- The database itself guarantees one holder per listing and one unconfirmed hold per buyer.
 CREATE UNIQUE INDEX orders_one_holder ON orders(listing_id) WHERE holds = 1;
-CREATE UNIQUE INDEX orders_one_unpaid ON orders(user_id) WHERE status = 'reserved';
+CREATE UNIQUE INDEX orders_one_unpaid ON orders(user_id) WHERE status = 'reserved' OR (status = 'submitted' AND holds = 1);
 CREATE INDEX orders_user ON orders(user_id, created_at DESC);
 CREATE TABLE order_events (id INTEGER PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), status TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX order_events_order ON order_events(order_id);
 CREATE TABLE payments (
   id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), provider TEXT NOT NULL, ref TEXT NOT NULL,
-  amount INTEGER NOT NULL, status TEXT NOT NULL, utr TEXT, action TEXT NOT NULL, created_at INTEGER NOT NULL,
+  amount INTEGER NOT NULL, received INTEGER, status TEXT NOT NULL, utr TEXT, action TEXT NOT NULL, created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL, UNIQUE (provider, ref));
 CREATE UNIQUE INDEX payments_utr ON payments(utr) WHERE utr IS NOT NULL AND status <> 'rejected';
 CREATE INDEX payments_order ON payments(order_id);
