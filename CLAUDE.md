@@ -1,0 +1,17 @@
+# Loadout: game profile marketplace (working name)
+
+Monorepo. Read `docs/HANDOFF.md` first, then only the doc you need. Never re-read the research unless design changes.
+
+- `backend/` Node 22 + TypeScript + Fastify + SQLite. API under `/v1`, CMS at `/admin`.
+- `app/` Kotlin Multiplatform + Compose Multiplatform. Android now, iOS source kept compiling later.
+- `docs/DESIGN.md` design system and screens. `docs/API.md` contract. `docs/TODO.md` status.
+
+Rules
+- No Material components or theme in the app. Use Compose Foundation plus our own `ui/kit`.
+- Money is integer rupees. The server decides price, payment state and reservation; the app never marks paid.
+- Payment providers and notification channels sit behind interfaces. Add one by adding a file and registering it.
+- Account credentials: encrypted at rest, only returned by the reveal endpoint, never logged or sent in a notification.
+- No game logos or publisher art in the repo. Dummy art is generated.
+- Public repo: no secrets, keystores or Firebase files. See `backend/.env.example`.
+- CI is manual (`workflow_dispatch`) to save Actions minutes.
+- Update `docs/HANDOFF.md` and `docs/TODO.md` with every push.
