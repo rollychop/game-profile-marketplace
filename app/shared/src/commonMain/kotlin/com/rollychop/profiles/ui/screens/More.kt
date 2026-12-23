@@ -113,11 +113,18 @@ private fun TestServer(g: AppGraph) {
     Panel {
         Mark(if (g.demo != null) "Test build on dummy data" else "Test build on your server", Icons.alert, Ink.pending)
         Text("Leave this empty for dummy data, or enter your backend's address on the same Wi-Fi.", type.small, Ink.muted)
+        if (g.demo == null) AdNote(g)
         Field(url, { url = it }, "Server address", hint = "http://192.168.1.5:8080", options = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done))
         Btn("Use this server", Modifier.fillMaxWidth(), Look.Plain) {
             if (url.isBlank() || Regex("https?://[^\\s/]+/?").matches(url.trim())) { g.useServer(url); overlay.say(if (url.isBlank()) "Using dummy data" else "Using ${url.trim()}") } else overlay.say("Start the address with http:// or https://")
         }
     }
+}
+
+@Composable
+private fun AdNote(g: AppGraph) {
+    val last = g.ads.last?.collectAsState()?.value
+    if (g.ads.spec != null && !last.isNullOrEmpty()) Text("Last ad: $last", type.small, Ink.muted)
 }
 
 /** Lets a tester see the experiments without a server. */
@@ -127,6 +134,7 @@ private fun DemoSwitches(g: AppGraph, demo: DemoApi) = Panel(gap = 4.dp) {
     Switch("Pretend to be offline", demo.down) { demo.down = it; g.refreshAll() }
     Switch("Profile pages drawn by the server", demo.layouts) { demo.layouts = it; g.refreshAll() }
     Switch("Show test ads", demo.ads) { demo.ads = it; g.refreshAll() }
+    AdNote(g)
     Text("How new orders are paid", type.label, Ink.muted, Modifier.padding(top = 8.dp))
     FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { DemoApi.PAY.forEach { name -> Chip(name, demo.pay == name) { demo.pay = name } } }
     Text("App update", type.label, Ink.muted, Modifier.padding(top = 8.dp))

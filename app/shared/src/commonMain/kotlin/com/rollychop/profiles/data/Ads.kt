@@ -35,6 +35,8 @@ interface AdSource {
     /** True where the law gives people a way to change their ad choices later. */
     val choices: StateFlow<Boolean>
     fun openChoices()
+    /** What happened to the last request, in words for a tester. Shown only in test builds. */
+    val last: StateFlow<String>
 }
 
 /** The number of the ad that follows profile [n] (from 1) of [total] in the browse list, or null. Never after the last one. */
@@ -78,6 +80,7 @@ class AdBoard(private val source: AdSource?, private val offline: () -> Boolean,
     private val resting get() = clock() < pauseUntil
 
     val choices: StateFlow<Boolean>? get() = source?.choices
+    val last: StateFlow<String>? get() = source?.last
     fun openChoices() { source?.openChoices() }
 
     /** [open] is true when a page is already on screen. */

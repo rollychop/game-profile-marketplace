@@ -34,6 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class AdMobAds(private val context: Context, private val activity: () -> Activity?) : AdSource {
     override val network = "admob"
     override val choices = MutableStateFlow(false)
+    override val last = MutableStateFlow("")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val consent by lazy { UserMessagingPlatform.getConsentInformation(context) }
     private var asked = false
@@ -45,10 +46,11 @@ class AdMobAds(private val context: Context, private val activity: () -> Activit
         scope.launch {
             val unit = if (spec.test || BuildConfig.SAMPLE_ADS) TEST_UNIT else spec.unit
             // An ad library that breaks must never take the app down with it.
+            last.value = "loading"
             val answer = runCatching {
                 val may = turn.withLock { allowed(calm).also { if (it) start(spec) } }
-                if (!may) AdAnswer.NotNow else fetch(unit)?.let { AdAnswer.Ready(AdMobAd(it)) } ?: AdAnswer.None
-            }.getOrDefault(AdAnswer.None)
+                if (!may) { last.value = "waiting for the consent question or the network"; AdAnswer.NotNow } else fetch(unit)?.let { AdAnswer.Ready(AdMobAd(it)) } ?: AdAnswer.None
+            }.getOrElse { last.value = "error, ${it.message}"; AdAnswer.None }
             done(answer)
         }
     }
@@ -95,10 +97,10 @@ class AdMobAds(private val context: Context, private val activity: () -> Activit
         val request = NativeAdRequest.Builder(unit, listOf(NativeAd.NativeAdType.NATIVE)).build()
         NativeAdLoader.load(request, object : NativeAdLoaderCallback {
             // Too late or twice: nobody will show it, so it is let go.
-            override fun onNativeAdLoaded(nativeAd: NativeAd) { if (!result.complete(nativeAd)) nativeAd.destroy() }
-            override fun onAdFailedToLoad(adError: LoadAdError) { Log.i("Ads", "No ad: $adError"); result.complete(null) }
+            override fun onNativeAdLoaded(nativeAd: NativeAd) { if (result.complete(nativeAd)) last.value = "loaded" else nativeAd.destroy() }
+            override fun onAdFailedToLoad(adError: LoadAdError) { Log.i("Ads", "No ad: $adError"); last.value = "none, ${adError.code}: ${adError.message}"; result.complete(null) }
         })
-        return withTimeoutOrNull(60_000) { result.await() } ?: null.also { result.complete(null) }
+        return withTimeoutOrNull(60_000) { result.await() } ?: null.also { if (result.complete(null)) last.value = "none, no answer in a minute" }
     }
 
     override fun openChoices() { activity()?.let { UserMessagingPlatform.showPrivacyOptionsForm(it) { } } }

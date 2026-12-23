@@ -22,6 +22,7 @@ class AdsTest {
         override val network = "admob"
         override val choices = MutableStateFlow(false)
         override fun openChoices() = Unit
+        override val last = MutableStateFlow("")
         val asks = mutableListOf<(AdAnswer) -> Unit>()
         var count = 0
         override fun load(spec: AdSpec, calm: () -> Boolean, done: (AdAnswer) -> Unit) { count++; asks += done }

@@ -1,5 +1,7 @@
 # Ads
-Facts checked on 23 Dec 2026. The app has only asked for Google's sample ads. No real account, Meta bid or consent form has been tried.
+Facts checked on 23 Dec 2026. No ad has been seen on a screen yet: on slow cloud emulators (Android 9 and 13) Google's library loaded, then gave up with "Internal error". Try a real phone first. The card's layout was checked with stand-in text, Hindi included. No real account, Meta bid or consent form has been tried.
+
+Test builds show "Last ad" in Settings, with the reason when none came.
 
 ## Choice
 AdMob runs the auction (mediation with bidding). Meta Audience Network only sells through bidding, so it always needs such a platform. AppLovin MAX (Meta support in open beta) and Unity LevelPlay also work with Meta. To change, write another `AdSource` (`app/shared/.../data/Ads.kt`) and give it its own `network` name.

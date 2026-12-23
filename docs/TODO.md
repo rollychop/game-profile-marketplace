@@ -10,6 +10,7 @@
 - [x] Emulator round 3 on 0.4.0: all fixes hold; grey picture offline fixed in 0.5.0
 - [x] Google Play Billing with a test mode, accepted payment modes in the CMS, app updates for both copies; reviewed twice, update and test payments tried on an emulator
 - [x] Ads: AdMob auction with Meta as a bidder, CMS page, reviewed once (11 findings fixed)
+- [ ] Ads: see a sample ad on a real phone (test-7.apk); none came on the emulators
 - [ ] Ads: accounts by the owner after the store listing (`ADS.md`), then a real Meta bid and the consent form
 - [ ] Play Console setup by the owner (`PLAY.md`), then real test purchases and a real Play update
 - [ ] Back gesture, smoothness and newer Android, on a real phone (the emulator could not run them)
