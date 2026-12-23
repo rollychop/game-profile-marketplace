@@ -7,6 +7,8 @@ export interface StorePurchase {
   orderId: string | null;
   /** Bought by a licensed tester. No money moves. */
   test: boolean;
+  /** Google already has our confirmation. */
+  consumed?: boolean;
 }
 /** In paise, so nothing is rounded away. `listed` is before Google's own discounts. */
 export interface StoreMoney { currency: string; paid: number; listed: number; tax: number; refunded: boolean }
@@ -53,6 +55,7 @@ export class GooglePlay implements StoreApi {
     return {
       state, productId: item?.productId ?? '', quantity: p.productLineItem?.length === 1 ? (item.productOfferDetails?.quantity ?? 1) : 0,
       accountId: p.obfuscatedExternalAccountId ?? '', profileId: p.obfuscatedExternalProfileId ?? '', orderId: p.orderId || null, test: !!p.testPurchaseContext,
+      consumed: item?.productOfferDetails?.consumptionState === 'CONSUMPTION_STATE_CONSUMED',
     };
   }
   async money(orderId: string): Promise<StoreMoney> {

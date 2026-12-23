@@ -490,7 +490,12 @@ class Till implements StoreApi {
   private up() { if (this.down) throw new Error('down'); }
   async purchase(t: string) { this.up(); return this.bought.get(t) ?? null; }
   async money(id: string) { this.up(); return this.price.get(id)!; }
-  async consume(_p: string, t: string) { this.up(); this.consumed.push(t); }
+  /** Google did it, but the answer never came. */
+  lost = false;
+  async consume(_p: string, t: string) {
+    this.up(); this.consumed.push(t);
+    if (this.lost) { this.bought.get(t)!.consumed = true; throw new Error('timeout'); }
+  }
   async refund(id: string) { this.up(); this.refunds.push(id); }
   async voided() { this.up(); return this.voids; }
 }
@@ -606,6 +611,25 @@ describe('Google Play', () => {
     settings({ providers: { play: { enabled: true, weight: 1, channels: ['play', 'direct'] }, upi_manual: { enabled: true, weight: 1, channels: ['play'], max: 4000 } } });
     expect(code(await buy(me, id))).toBe('no_method');
     expect(J(await buy({ ...me, ...PLAY }, id)).payment.type).toBe('play');
+  });
+  it('delivers when Google took the confirmation but its answer was lost', async () => {
+    const o = J(await buy({ ...me, ...PLAY }, listing()));
+    sell(o, 'lost'); till.lost = true;
+    await claim(o, 'lost'); await later();
+    expect(row(o.id)[0]).toMatchObject({ status: 'paid', task: null, problem: null });
+  });
+  it('keeps asking about a known purchase that Google suddenly does not know, and says why', async () => {
+    const o = J(await buy({ ...me, ...PLAY }, listing()));
+    sell(o, 'odd', { state: 'pending' }); await claim(o, 'odd');
+    const kept = till.bought.get(T('odd'))!; till.bought.clear();
+    for (let i = 0; i < 3; i++) await later();
+    expect(row(o.id)[0]).toMatchObject({ status: 'pending', task: 'check' });
+    expect(J(await app.inject({ url: `/v1/orders/${o.id}`, headers: me })).paying).toBe(true);
+    // Often enough that a slow payment is seen before the hold ends.
+    expect(row(o.id)[0].task_at - Date.now()).toBeLessThanOrEqual(4 * 60_000);
+    expect(s.orders.adminList().find((x: any) => x.id === o.id)!.store).toMatchObject({ stuck: true, problem: expect.stringContaining('does not know') });
+    till.bought.set(T('odd'), { ...kept, state: 'paid' }); await later();
+    expect(row(o.id)[0].status).toBe('paid');
   });
   it('works with payment settings saved before Google Play existed', async () => {
     s.db.prepare("INSERT INTO settings VALUES ('payments', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ experiment: 'x', providers: { upi_manual: { enabled: true, weight: 1 } }, upi: { payeeName: 'T', vpa: 'test@example', reviewHours: 2 } }));

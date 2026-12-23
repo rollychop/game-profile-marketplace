@@ -69,7 +69,10 @@ CREATE UNIQUE INDEX payments_token ON payments(token) WHERE token IS NOT NULL;
 CREATE INDEX payments_task ON payments(task_at) WHERE task IS NOT NULL;
 `;
 
-const MIGRATIONS = [SCHEMA, STORE];
+/** Why the last try at the store failed, for the CMS. */
+const STORE_PROBLEM = 'ALTER TABLE payments ADD COLUMN problem TEXT;';
+
+const MIGRATIONS = [SCHEMA, STORE, STORE_PROBLEM];
 
 export function openDb(path: string): DB {
   const db = new Database(path);

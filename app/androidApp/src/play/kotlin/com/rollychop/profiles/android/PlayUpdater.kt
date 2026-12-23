@@ -70,9 +70,13 @@ class PlayUpdater(private val context: Context, private val activity: () -> Acti
             when {
                 info.installStatus() == InstallStatus.DOWNLOADED -> step.value = UpdateStep.Ready
                 info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS && info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE) && info.installStatus() != InstallStatus.DOWNLOADING -> ask(info, AppUpdateType.IMMEDIATE)
+                // Google's page was closed without telling us, for example because Android had cleared this screen behind it.
+                step.value is UpdateStep.Loading && info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE && info.installStatus() !in BUSY -> step.value = UpdateStep.Idle
             }
         }
     }
+
+    private companion object { val BUSY = setOf(InstallStatus.PENDING, InstallStatus.DOWNLOADING, InstallStatus.INSTALLING) }
 
     private fun page() {
         for (link in listOf("market://details?id=${context.packageName}", "https://play.google.com/store/apps/details?id=${context.packageName}")) {

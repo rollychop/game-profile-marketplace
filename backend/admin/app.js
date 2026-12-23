@@ -219,9 +219,10 @@ async function orders(status = '') {
       o.status === 'submitted' && !o.canSell && h('p', { className: 'err' }, 'This profile was sold or is no longer for sale. Approving starts a refund.'),
       o.note && h('p', {}, o.note),
       o.store && h('p', { className: 'muted small' }, o.store.test ? 'Test purchase, no money moved. ' : '', o.store.orderId && ['Google order ', h('code', {}, o.store.orderId)]),
-      o.store?.task === 'check' && h('p', {}, 'Google Play is still waiting for the money.'),
-      o.store?.task === 'consume' && h('p', { className: o.store.stuck ? 'err' : '' }, o.store.stuck ? 'Google Play has not taken our confirmation. Do not send the login. After three days Google returns the money.' : 'Confirming with Google Play. You can send the login in a minute.'),
+      o.store?.task === 'check' && h('p', { className: o.store.stuck ? 'err' : '' }, o.store.stuck ? 'We cannot check this payment with Google Play. The buyer may have paid. It is tried again by itself.' : 'Google Play is still waiting for the money.'),
+      o.store?.task === 'consume' && h('p', { className: o.store.stuck ? 'err' : '' }, o.store.stuck ? 'Google Play has not taken our confirmation. Look for this order in Play Console before you do anything. If it was never confirmed, Google returns the money after three days.' : 'Confirming with Google Play. You can send the login in a minute.'),
       o.store?.task === 'refund' && h('p', { className: o.store.stuck ? 'err' : '' }, o.store.stuck ? 'The refund through Google Play keeps failing. Refund it in Play Console, then mark it here.' : 'Google Play is sending the money back. Nothing to do.'),
+      o.store?.stuck && o.store.problem && h('p', { className: 'muted small' }, `Last answer: ${o.store.problem}`),
       o.status === 'refund_due' && o.store?.task !== 'refund' && h('p', {}, h('b', {}, `Send back ${rupees(o.received ?? o.amount)}`)),
       o.revealedAt && h('p', { className: 'muted small' }, `Buyer opened the login ${when(o.revealedAt)}`),
       h('div', { className: 'row' }, buttons(o)))),
@@ -294,7 +295,7 @@ async function payments() {
   const missing = h('p', { className: 'err small' }), ids = h('p', { className: 'muted small' });
   const list = h('textarea', { rows: 4, value: v.play.prices.join('\n'), placeholder: '3499\n11199', oninput: () => read() });
   const read = () => {
-    v.play.prices = [...new Set(list.value.split(/[\s,₹]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    v.play.prices = [...new Set(list.value.replace(/(\d),(?=\d{2,3}\b)/g, '$1').split(/[\s,₹]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     const gap = onSale.filter((n) => !v.play.prices.includes(n));
     missing.textContent = gap.length ? `Not on this list, so not sold through Google Play: ${gap.map(rupees).join(', ')}` : '';
     ids.textContent = v.play.prices.length ? `Products to create in Play Console: ${v.play.prices.map((n) => v.play.prefix + n).join(', ')}` : '';

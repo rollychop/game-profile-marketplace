@@ -41,31 +41,35 @@ class PlayStore(context: Context, private val activity: () -> Activity?) : Store
         return withTimeoutOrNull(10_000) { done.await() } ?: false
     }
 
-    override suspend fun buy(p: PayAction.Play): StoreAnswer = one.withLock {
-        withContext(Dispatchers.Main) {
-            if (!ready()) return@withContext StoreAnswer.Failed("Google Play is not answering. Check that you are signed in to it, then try again.")
-            val product = product(p.productId) ?: return@withContext StoreAnswer.Failed("Google Play does not sell this price yet. You were not charged.")
-            val offer = product.oneTimePurchaseOfferDetailsList?.firstOrNull() ?: product.oneTimePurchaseOfferDetails
-            // Google holds its own price list. A mismatch means a mistake in it, or another country.
-            if (offer == null || offer.priceCurrencyCode != "INR" || offer.priceAmountMicros != p.amount * 1_000_000L)
-                return@withContext StoreAnswer.Failed("Google Play shows a different price than we do, so we stopped. You were not charged.")
-            val screen = activity() ?: return@withContext StoreAnswer.Closed
-            val item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(product).apply { offer.offerToken?.let { setOfferToken(it) } }.build()
-            val params = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(item)).setObfuscatedAccountId(p.accountId).setObfuscatedProfileId(p.profileId).build()
-            val answer = CompletableDeferred<Pair<BillingResult, List<Purchase>>>()
-            sheet = answer
-            try {
-                val opened = client.launchBillingFlow(screen, params)
-                if (opened.responseCode != BillingResponseCode.OK) return@withContext failed(opened)
-                val (result, purchases) = answer.await()
-                if (result.responseCode != BillingResponseCode.OK) return@withContext failed(result)
-                val all = purchases.mapNotNull { it.bought() }
-                // Another order's payment can land while this sheet is open.
-                if (all.any { it.orderId != p.profileId }) onChange()
-                all.find { it.orderId == p.profileId }?.let { StoreAnswer.Done(it) } ?: StoreAnswer.Failed("Google Play is still working on it. If you paid, it shows here soon. Don't pay again.")
-            } finally {
-                sheet = null
-            }
+    override suspend fun buy(p: PayAction.Play): StoreAnswer {
+        // A sheet that never answered must not block the next one.
+        sheet?.let { if (it.complete(BillingResult.newBuilder().setResponseCode(BillingResponseCode.USER_CANCELED).build() to emptyList())) onChange() }
+        return one.withLock { withContext(Dispatchers.Main) { open(p) } }
+    }
+
+    private suspend fun open(p: PayAction.Play): StoreAnswer {
+        if (!ready()) return StoreAnswer.Failed("Google Play is not answering. Check that you are signed in to it, then try again.")
+        val product = product(p.productId) ?: return StoreAnswer.Failed("Google Play does not sell this price yet. You were not charged.")
+        val offer = product.oneTimePurchaseOfferDetailsList?.firstOrNull() ?: product.oneTimePurchaseOfferDetails
+        // Google holds its own price list. A mismatch means a mistake in it, or another country.
+        if (offer == null || offer.priceCurrencyCode != "INR" || offer.priceAmountMicros != p.amount * 1_000_000L)
+            return StoreAnswer.Failed("Google Play shows a different price than we do, so we stopped. You were not charged.")
+        val screen = activity() ?: return StoreAnswer.Closed
+        val item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(product).apply { offer.offerToken?.let { setOfferToken(it) } }.build()
+        val params = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(item)).setObfuscatedAccountId(p.accountId).setObfuscatedProfileId(p.profileId).build()
+        val answer = CompletableDeferred<Pair<BillingResult, List<Purchase>>>()
+        sheet = answer
+        try {
+            val opened = client.launchBillingFlow(screen, params)
+            if (opened.responseCode != BillingResponseCode.OK) return failed(opened)
+            val (result, purchases) = answer.await()
+            if (result.responseCode != BillingResponseCode.OK) return failed(result)
+            val all = purchases.mapNotNull { it.bought() }
+            // Another order's payment can land while this sheet is open.
+            if (all.any { it.orderId != p.profileId }) onChange()
+            return all.find { it.orderId == p.profileId }?.let { StoreAnswer.Done(it) } ?: StoreAnswer.Failed("Google Play is still working on it. If you paid, it shows here soon. Don't pay again.")
+        } finally {
+            sheet = null
         }
     }
 

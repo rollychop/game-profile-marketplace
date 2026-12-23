@@ -118,7 +118,7 @@ class AppGraph(
         token = null; user = null; userId = null
         for (k in listOf("token", "user", "userId")) platform.write(k, null)
         orders.changed(null); inbox.changed(null); events.changed(null)
-        cache.wipe("me-"); utrDrafts.clear(); claims.clear(); claimed = null
+        cache.wipe("me-"); utrDrafts.clear(); claims.clear(); claimed = null; claiming?.cancel()
     }
     /** The server ended this session. Private pages turn into the sign-in page and come back after it. */
     private fun expired() {
@@ -345,11 +345,15 @@ class AppGraph(
     var claimed by mutableStateOf<Order?>(null)
         private set
     private var claiming: Job? = null
+    private var claimAgain = false
     /** Brings the server anything the store still holds, so a crash or a lost connection never loses a payment. */
     fun claimOwned() {
         val store = platform.store ?: return
-        if (user == null || claiming?.isActive == true) return
-        claiming = scope.launch { store.owned()?.forEach { claim(it) } }
+        if (user == null) return
+        claimAgain = true
+        if (claiming?.isActive == true) return
+        // Side by side, so one that has to wait does not hold up the others.
+        claiming = scope.launch { while (claimAgain) { claimAgain = false; store.owned()?.filter { it.orderId !in claims }?.forEach { b -> scope.launch { claim(b) } } } }
     }
     suspend fun claim(b: Bought) {
         val s = session

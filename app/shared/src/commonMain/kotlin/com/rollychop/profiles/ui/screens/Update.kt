@@ -41,7 +41,7 @@ fun UpdateGate(g: AppGraph, u: AppUpdate) = Column(Modifier.fillMaxSize().backgr
     }
     Column(Modifier.padding(Gutter), Arrangement.spacedBy(8.dp)) {
         g.updater?.let { Steps(g, it, u, true) }
-        if (g.user != null) Btn("Your orders", Modifier.fillMaxWidth(), Look.Quiet) { g.open(Route.TabPage(Tab.Orders)) }
+        Btn("Your orders", Modifier.fillMaxWidth(), Look.Quiet) { g.open(Route.TabPage(Tab.Orders)) }
     }
 }
 
@@ -51,17 +51,19 @@ private val AppUpdate.title get() = if (name.isBlank()) "A new version" else "Ve
 private fun Notes(u: AppUpdate) = u.notes.lines().filter { it.isNotBlank() }.let { all -> if (all.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { all.forEach { Mark(it.trim(), Icons.check, Ink.text) } } }
 
 @Composable
-private fun Steps(g: AppGraph, updater: Updater, u: AppUpdate, required: Boolean) = Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(8.dp)) {
+private fun Steps(g: AppGraph, updater: Updater, u: AppUpdate, required: Boolean) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val step by updater.step.collectAsState()
     val wide = Modifier.fillMaxWidth()
+    // Not on the percentage, which would be read out a hundred times.
+    val spoken = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     fun start() = updater.start(u, required)
     val size = if (u.size > 0) " (${(u.size + 524_288) / 1_048_576} MB)" else ""
     when (val s = step) {
         UpdateStep.Idle -> Btn("Update$size", wide, enabled = !g.offline) { start() }
         is UpdateStep.Loading -> { Text(s.part?.let { "Downloading, ${(it * 100).toInt()}%" } ?: "Getting the update", type.strong); Meter(s.part ?: 0f, 1f) }
-        UpdateStep.Ready -> { Text("The app closes for a moment while it installs.", type.small, Ink.muted); Btn("Install now", wide) { updater.install() } }
-        UpdateStep.Allow -> { Text("Your phone asks once if this app may install its own updates. Turn it on, then come back.", type.small, Ink.muted); Btn("Open phone settings", wide) { updater.install() } }
-        is UpdateStep.Failed -> { Mark(s.message, Icons.alert, Ink.danger); Btn("Try again", wide, enabled = !g.offline) { start() } }
+        UpdateStep.Ready -> { Text("The app closes for a moment while it installs.", type.small, Ink.muted, spoken); Btn("Install now", wide) { updater.install() } }
+        UpdateStep.Allow -> { Text("Your phone asks once if this app may install its own updates. Turn it on, then come back.", type.small, Ink.muted, spoken); Btn("Open phone settings", wide) { updater.install() } }
+        is UpdateStep.Failed -> { Mark(s.message, Icons.alert, Ink.danger, spoken); Btn("Try again", wide, enabled = !g.offline) { start() } }
     }
     if (!required && step !is UpdateStep.Loading) Btn("Later", wide, Look.Quiet) { g.notNow(u) }
 }

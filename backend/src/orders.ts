@@ -299,8 +299,8 @@ export class Orders {
   }
 
   private storeState(o: Order) {
-    const p = this.db.prepare("SELECT store_order orderId, test, task, tries, status FROM payments WHERE order_id = ? AND token IS NOT NULL ORDER BY status IN ('paid','refunded') DESC, created_at DESC").get(o.id) as { orderId: string | null; test: number; task: string | null; tries: number; status: string } | undefined;
-    return p ? { ...p, test: !!p.test, stuck: !!p.task && p.task !== 'check' && p.tries >= 3 } : null;
+    const p = this.db.prepare("SELECT store_order orderId, test, task, tries, status, problem FROM payments WHERE order_id = ? AND token IS NOT NULL ORDER BY status IN ('paid','refunded') DESC, created_at DESC").get(o.id) as { orderId: string | null; test: number; task: string | null; tries: number; status: string; problem: string | null } | undefined;
+    return p ? { ...p, test: !!p.test, stuck: !!p.task && p.tries >= 3 && (p.task !== 'check' || !!p.problem) } : null;
   }
 
   /** `utr` is what the admin was looking at, so an old tab cannot approve a newer claim. */

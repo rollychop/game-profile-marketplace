@@ -156,7 +156,7 @@ fun PayScreen(g: AppGraph, id: String) {
             val paying = o.paying || id in g.claims || answer?.paying == true
             if (paying) StoreWaiting()
             when (val p = o.payment.takeIf { left > 0 }) {
-                is PayAction.Play -> if (!paying) StorePay(g, p)
+                is PayAction.Play -> if (!paying) StorePay(g, p, o.events.lastOrNull()?.takeIf { it.status == "payment_failed" }?.note)
                 // With a UTR on its way there is nothing left to pay, so the ways to pay are gone too.
                 is PayAction.Upi -> if (waiting == null && status == "reserved") UpiPay(g, p, utr) { g.sendUtr(id, it) }
                 is PayAction.OpenUrl -> {
@@ -199,12 +199,12 @@ fun PayScreen(g: AppGraph, id: String) {
 
 /** Google's sheet does the paying. Our server asks Google if it is true. */
 @Composable
-private fun StorePay(g: AppGraph, p: PayAction.Play) {
+private fun StorePay(g: AppGraph, p: PayAction.Play, failed: String?) {
     val overlay = LocalOverlay.current
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     Text("Google Play opens on top of the app. You pay there with the methods saved in your Google account.", color = Ink.muted)
-    problem?.let { Panel { Mark("Not paid", Icons.alert, Ink.danger); Text(it, type.small) } }
+    (problem ?: failed)?.let { Panel { Mark("Not paid", Icons.alert, Ink.danger); Text(it, type.small) } }
     Btn("Pay ${rupees(p.amount)} with Google Play", Modifier.fillMaxWidth(), icon = Icons.lock, busy = busy, enabled = !g.offline) {
         problem = null
         val store = g.platform.store

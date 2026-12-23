@@ -6,7 +6,7 @@ import type { StoreMoney, StorePurchase } from './payments/play-api.js';
 import type { PlayBilling } from './payments/play.js';
 import type { Settings } from './settings.js';
 
-interface Row { id: string; order_id: string; amount: number; status: string; action: string; token: string; store_order: string | null; test: number; task: 'check' | 'consume' | 'refund' | null; tries: number }
+interface Row { id: string; order_id: string; amount: number; status: string; action: string; token: string; store_order: string | null; test: number; task: 'check' | 'consume' | 'refund' | null; tries: number; created_at: number }
 
 const MINUTE = 60_000, DAY = 86_400_000;
 /** A slow payment, such as cash, keeps the profile for this long after the order was made. If it lands later, late money rules apply. */
@@ -28,13 +28,13 @@ export class StoreDesk {
   }
   private row(token: string) { return this.db.prepare("SELECT * FROM payments WHERE provider = 'play' AND token = ?").get(token) as Row | undefined; }
   private set(id: string, status: string, task: Row['task'], wait = 0) {
-    this.db.prepare('UPDATE payments SET status = ?, task = ?, task_at = ?, tries = 0, updated_at = ? WHERE id = ?').run(status, task, task ? Date.now() + wait : null, Date.now(), id);
+    this.db.prepare('UPDATE payments SET status = ?, task = ?, task_at = ?, tries = 0, problem = NULL, updated_at = ? WHERE id = ?').run(status, task, task ? Date.now() + wait : null, Date.now(), id);
   }
 
   /** Called with what the phone has. The proof is Google's answer, so it does not matter who is signed in. */
   async claim(orderId: string, token: string) {
     try {
-      if (!(await this.check(orderId, token))) throw new ApiError(409, 'bad_purchase', 'Google Play does not know this purchase. You were not charged by us.');
+      if (!(await this.check(orderId, token))) throw new ApiError(409, 'bad_purchase', 'Google Play does not know this purchase yet. If you paid, it shows here soon or Google returns the money.');
     } catch (e) {
       if (e instanceof ApiError) throw e;
       throw new ApiError(502, 'store_down', 'We could not reach Google Play. Your payment is safe, and we will check it again.', { cause: String(e) });
@@ -48,7 +48,12 @@ export class StoreDesk {
     const known = this.row(token);
     if (known && ['paid', 'refunded', 'extra'].includes(known.status)) return true;
     const p = await this.api.purchase(token);
-    if (!p) { if (known) this.set(known.id, 'failed', null); return false; }
+    if (!p) {
+      // Google knew it before, so a no now is more likely a wrong setting on our side. By the fourth day Google has returned the money.
+      if (known && Date.now() - known.created_at < 4 * DAY) throw new Error('Google Play does not know a purchase it knew before. Check the package name and the key.');
+      if (known) this.set(known.id, 'failed', null);
+      return false;
+    }
     const first = this.orders.payment(orderId);
     const wanted = JSON.parse(first.action) as { productId: string };
     if (p.profileId !== o.id || p.accountId !== this.play.account(o.user_id) || p.productId !== wanted.productId || p.quantity !== 1) throw new ApiError(409, 'bad_purchase', 'This Google Play purchase belongs to something else.');
@@ -123,14 +128,15 @@ export class StoreDesk {
     try {
       const due = this.db.prepare('SELECT * FROM payments WHERE task IS NOT NULL AND task_at <= ? ORDER BY task_at LIMIT 20').all(now) as Row[];
       for (const row of due) {
-        try { await this.run(row); } catch { this.later(row, 30_000); }
+        try { await this.run(row); } catch (e) { this.later(row, 30_000, e instanceof Error ? e.message : String(e)); }
       }
       if (now - this.voidsAt > 10 * MINUTE) { this.voidsAt = now; await this.voids(now); }
     } finally { this.working = false; }
   }
-  /** Waits twice as long each time, up to an hour. After three tries the CMS shows the order as stuck. */
-  private later(row: Row, first: number) {
-    this.db.prepare('UPDATE payments SET tries = tries + 1, task_at = ? WHERE id = ? AND task = ?').run(Date.now() + Math.min(60 * MINUTE, first * 2 ** Math.min(row.tries, 12)), row.id, row.task);
+  /** Waits twice as long each time. After three tries the CMS shows the order as stuck. A held profile is checked often, so the hold cannot end before we see the money. */
+  private later(row: Row, first: number, problem: string | null = null) {
+    const most = row.task === 'check' && Date.now() - row.created_at < 2 * 60 * MINUTE ? 4 * MINUTE : 60 * MINUTE;
+    this.db.prepare('UPDATE payments SET tries = tries + 1, task_at = ?, problem = ? WHERE id = ? AND task = ?').run(Date.now() + Math.min(most, first * 2 ** Math.min(row.tries, 12)), problem?.slice(0, 300) ?? null, row.id, row.task);
   }
 
   private async run(row: Row) {
@@ -139,9 +145,12 @@ export class StoreDesk {
       if (this.row(row.token)?.task === 'check') this.later(row, 20_000);
     } else if (row.task === 'consume') {
       const { productId } = JSON.parse(row.action) as { productId: string };
-      await this.api.consume(productId, row.token);
+      try { await this.api.consume(productId, row.token); } catch (e) {
+        // An earlier try may have worked while its answer got lost.
+        if (!(await this.api.purchase(row.token).catch(() => null))?.consumed) throw e;
+      }
       // A refund may have been asked for meanwhile, and that one must stay.
-      this.db.prepare("UPDATE payments SET task = NULL, tries = 0 WHERE id = ? AND task = 'consume'").run(row.id);
+      this.db.prepare("UPDATE payments SET task = NULL, tries = 0, problem = NULL WHERE id = ? AND task = 'consume'").run(row.id);
     } else if (row.task === 'refund') {
       if (row.store_order && !(await this.api.money(row.store_order)).refunded) await this.api.refund(row.store_order);
       this.db.transaction(() => this.returned(this.row(row.token)!))();
