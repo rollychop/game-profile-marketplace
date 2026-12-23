@@ -295,7 +295,7 @@ async function payments() {
   const missing = h('p', { className: 'err small' }), ids = h('p', { className: 'muted small' });
   const list = h('textarea', { rows: 4, value: v.play.prices.join('\n'), placeholder: '3499\n11199', oninput: () => read() });
   const read = () => {
-    v.play.prices = [...new Set(list.value.replace(/(\d),(?=\d{2,3}\b)/g, '$1').split(/[\s,₹]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    v.play.prices = [...new Set(list.value.replace(/\b\d{1,2}(,\d{2})*,\d{3}\b/g, (m) => m.replaceAll(',', '')).split(/[\s,₹]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     const gap = onSale.filter((n) => !v.play.prices.includes(n));
     missing.textContent = gap.length ? `Not on this list, so not sold through Google Play: ${gap.map(rupees).join(', ')}` : '';
     ids.textContent = v.play.prices.length ? `Products to create in Play Console: ${v.play.prices.map((n) => v.play.prefix + n).join(', ')}` : '';

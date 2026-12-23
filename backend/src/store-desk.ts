@@ -133,10 +133,10 @@ export class StoreDesk {
       if (now - this.voidsAt > 10 * MINUTE) { this.voidsAt = now; await this.voids(now); }
     } finally { this.working = false; }
   }
-  /** Waits twice as long each time. After three tries the CMS shows the order as stuck. A held profile is checked often, so the hold cannot end before we see the money. */
+  /** Waits twice as long each time. After three tries the CMS shows the order as stuck. A held profile is checked often, so money that lands in time is nearly always seen in time. */
   private later(row: Row, first: number, problem: string | null = null) {
     const most = row.task === 'check' && Date.now() - row.created_at < 2 * 60 * MINUTE ? 4 * MINUTE : 60 * MINUTE;
-    this.db.prepare('UPDATE payments SET tries = tries + 1, task_at = ?, problem = ? WHERE id = ? AND task = ?').run(Date.now() + Math.min(most, first * 2 ** Math.min(row.tries, 12)), problem?.slice(0, 300) ?? null, row.id, row.task);
+    this.db.prepare('UPDATE payments SET tries = CASE WHEN @problem IS NOT NULL AND problem IS NULL THEN 1 ELSE tries + 1 END, task_at = @at, problem = @problem WHERE id = @id AND task = @task').run({ at: Date.now() + Math.min(most, first * 2 ** Math.min(row.tries, 12)), problem: problem?.slice(0, 300) ?? null, id: row.id, task: row.task });
   }
 
   private async run(row: Row) {
