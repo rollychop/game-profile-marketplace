@@ -19,12 +19,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import com.rollychop.profiles.data.Disk
+import com.rollychop.profiles.data.Store
+import com.rollychop.profiles.data.Updater
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
 class AndroidPlatform(private val context: Context, override val apiUrl: String, override val versionCode: Int, override val versionName: String) : Platform {
     private val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
     var activity: Activity? = null
+    /** Set at start by the build for Google Play or the one shared as a file. */
+    override var channel = "direct"
+    override var store: Store? = null
+    override var updater: Updater? = null
 
     override fun read(key: String): String? = prefs.getString(key, null)
     override fun write(key: String, value: String?) = prefs.edit().putString(key, value).apply()

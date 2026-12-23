@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -30,13 +32,23 @@ private class Fake(private val demo: DemoApi = DemoApi(0)) : Api by demo {
     var order = Order("o1", "OR-1", 100, "reserved", createdAt = 1, listing = Card(1, "SQ-1", "squad", "Squad", "T", 100), payment = PayAction.OpenUrl("https://pay.example"))
     override suspend fun home(): Home { if (down) throw OFFLINE; return demo.home() }
     override suspend fun listing(id: Int): Detail { if (down) throw OFFLINE; return demo.listing(id) }
-    override suspend fun config(): AppConfig { if (down) throw OFFLINE; return demo.config() }
+    override suspend fun config(): AppConfig { if (down) throw OFFLINE; return config ?: demo.config() }
     override suspend fun events(): List<Event> { if (down) throw OFFLINE; return listOf(cup) }
     override suspend fun join(id: Int, player: String): Event { gate("join"); cup = cup.copy(player = player, joined = 3); return cup }
     override suspend fun leave(id: Int): Event { gate("leave"); cup = cup.copy(player = null, joined = 2); return cup }
     override suspend fun orders(): List<Order> { if (down) throw OFFLINE; return listOf(order) }
     override suspend fun submitUtr(id: String, utr: String): Order { gate("utr"); order = order.copy(status = if (ended) "cancelled" else "submitted", utrLast4 = utr.takeLast(4)); return order }
+    val claimed = mutableListOf<String>()
+    override suspend fun claim(id: String, token: String): Order? { gate("claim"); claimed += "$id $token"; order = order.copy(status = "paid"); return order }
+    var config: AppConfig? = null
     override suspend fun inbox(): Inbox { if (down) throw OFFLINE; return Inbox(emptyList(), 0) }
+}
+
+/** The store on the phone. It keeps a purchase until our server is done with it. */
+private class Shelf(var bought: List<Bought>? = emptyList()) : Store {
+    override var onChange: () -> Unit = {}
+    override suspend fun buy(p: PayAction.Play): StoreAnswer = StoreAnswer.Closed
+    override suspend fun owned() = bought
 }
 
 class OfflineTest {
@@ -59,6 +71,56 @@ class OfflineTest {
         settle(); assertNull(api.cup.player)
         api.down = false; g.flush(); until { api.cup.player == "Kite" && g.outbox.items.isEmpty() }
         assertFalse(g.seen(g.events.data!!.first()).second)
+    }
+
+    @Test fun aPaidPurchaseReachesTheServerAfterACrash() {
+        val phone = TestPlatform().apply { store = Shelf(listOf(Bought("o1", "token-1"))) }
+        world(phone) { g, api, _ ->
+            settle(); assertTrue(api.claimed.isEmpty(), "nobody is signed in")
+            g.signedIn(me); until { api.claimed.isNotEmpty() }
+            assertEquals("o1 token-1", api.claimed.first())
+            until { g.orders.data?.single()?.status == "paid" && g.claims.isEmpty() }
+        }
+    }
+
+    @Test fun aPurchaseIsShownAsWaitingUntilTheServerAnswers() = world { g, api, _ ->
+        g.signedIn(me); until { g.orders.data != null }; settle()
+        val answer = CompletableDeferred<Unit>()
+        api.next += { answer.await() }
+        g.scope.launch { g.claim(Bought("o1", "token-2")) }
+        until { "o1" in g.claims }
+        answer.complete(Unit); until { g.claims.isEmpty() }
+        api.next += { throw ApiException("bad_purchase", "This payment is for something else.", status = 409) }
+        g.claim(Bought("o1", "token-3"))
+        assertTrue(g.claims.isEmpty()); assertEquals("This payment is for something else.", g.say)
+    }
+
+    @Test fun signingOutForgetsAWaitingPurchase() = world { g, api, _ ->
+        g.signedIn(me); settle()
+        val answer = CompletableDeferred<Unit>()
+        api.next += { answer.await() }
+        g.scope.launch { g.claim(Bought("o1", "token-4")) }
+        until { "o1" in g.claims }
+        g.signOut(); assertTrue(g.claims.isEmpty())
+        answer.complete(Unit); settle()
+        assertNull(g.orders.data)
+    }
+
+    @Test fun updatesAreOfferedOnlyWhenThisPhoneCanGetThem() {
+        val phone = TestPlatform()
+        val new = AppUpdate(2, "2.0", url = "https://files.example/2.apk", size = 10, sha256 = "x")
+        val api = Fake().apply { config = AppConfig(update = new) }
+        world(phone, api) { g, _, _ -> g.refreshAll(); until { g.config.update != null }; assertNull(g.update, "no way to install") }
+        phone.updater = object : Updater { override val step = MutableStateFlow<UpdateStep>(UpdateStep.Idle); override fun start(u: AppUpdate, required: Boolean) = Unit; override fun install() = Unit }
+        world(phone, api) { g, _, _ ->
+            g.refreshAll(); until { g.updateCard != null }; assertNull(g.updateGate)
+            g.notNow(new); assertNull(g.updateCard); assertNotNull(g.update)
+            // "Later" is for this version only, and a required one can't be put off.
+            api.config = AppConfig(update = new.copy(version = 3)); g.refreshAll(); until { g.updateCard?.version == 3 }
+            api.config = AppConfig(update = new, minAppVersion = 2); g.refreshAll(); until { g.updateGate != null }; assertNull(g.updateCard)
+            api.config = AppConfig(update = new.copy(url = "")); g.refreshAll(); until { g.config.update?.url == "" }; assertNull(g.update)
+            phone.channel = "play"; assertNotNull(g.update)
+        }
     }
 
     @Test fun refusedJoinRollsBackAndSaysWhy() = world { g, api, _ ->

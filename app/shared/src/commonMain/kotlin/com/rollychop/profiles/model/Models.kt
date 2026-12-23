@@ -32,9 +32,13 @@ data class AppConfig(
     val supportUrl: String = "",
     val handoverHours: Int = 12,
     val minAppVersion: Int = 1,
+    /** The newest version for this copy of the app, or null when nothing is published. */
+    val update: AppUpdate? = null,
     val adsEnabled: Boolean = false,
 )
 
+/** [url], [size] and [sha256] are only there for copies that install from a file. */
+@Serializable data class AppUpdate(val version: Int, val name: String = "", val notes: String = "", val url: String = "", val size: Long = 0, val sha256: String = "")
 @Serializable data class Stat(val label: String, val value: String)
 @Serializable data class Picture(val url: String, val w: Int, val h: Int)
 
@@ -211,6 +215,8 @@ sealed interface PayAction {
     @Serializable @SerialName("open_url") data class OpenUrl(val url: String) : PayAction
     @Serializable @SerialName("upi_qr")
     data class Upi(val payeeName: String, val vpa: String, val amount: Int, val note: String, val uri: String, val qr: List<String>, val reviewHours: Int) : PayAction
+    /** Google Play. [test] means the server pretends to be the store, so no Play account is needed. */
+    @Serializable @SerialName("play") data class Play(val productId: String, val accountId: String, val profileId: String, val amount: Int, val test: Boolean = false) : PayAction
     @Serializable data class Unknown(val none: String = "") : PayAction
 }
 
@@ -229,6 +235,8 @@ data class Order(
     val expiresIn: Long? = null,
     val listing: Card,
     val payment: PayAction? = null,
+    /** The app store has a payment that is not decided yet. */
+    val paying: Boolean = false,
     val canSubmitUtr: Boolean = false,
     val utrLast4: String? = null,
     val handoverHours: Int = 12,

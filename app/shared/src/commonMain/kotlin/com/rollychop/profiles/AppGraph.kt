@@ -2,6 +2,7 @@ package com.rollychop.profiles
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.rollychop.profiles.data.*
@@ -100,7 +101,7 @@ class AppGraph(
     var offline by mutableStateOf(!platform.online.value)
         private set
 
-    private fun build(): Api = apiOverride ?: if (server.isEmpty()) DemoApi() else HttpApi(server, install, { token }) { old -> if (old == token) expired() }
+    private fun build(): Api = apiOverride ?: if (server.isEmpty()) DemoApi() else HttpApi(server, install, "${platform.channel}/${platform.versionCode}", { token }) { old -> if (old == token) expired() }
 
     fun useServer(url: String) {
         forget()
@@ -117,7 +118,7 @@ class AppGraph(
         token = null; user = null; userId = null
         for (k in listOf("token", "user", "userId")) platform.write(k, null)
         orders.changed(null); inbox.changed(null); events.changed(null)
-        cache.wipe("me-"); utrDrafts.clear()
+        cache.wipe("me-"); utrDrafts.clear(); claims.clear(); claimed = null
     }
     /** The server ended this session. Private pages turn into the sign-in page and come back after it. */
     private fun expired() {
@@ -129,7 +130,7 @@ class AppGraph(
         session++
         token = s.token; user = s.user.identifier; userId = s.user.id
         platform.write("token", s.token); platform.write("user", s.user.identifier); platform.write("userId", s.user.id)
-        loadInbox(); loadOrders(); loadEvents(); flush()
+        loadInbox(); loadOrders(); loadEvents(); flush(); claimOwned()
     }
     fun signOut() {
         val (old, t) = api to token
@@ -211,13 +212,14 @@ class AppGraph(
         // The demo forgets its orders when the app closes, so saved ones would be ghosts.
         if (api is DemoApi) cache.wipe("me-")
         if (offline) listen()
+        platform.store?.onChange = { scope.launch { claimOwned() } }
         scope.launch { platform.online.drop(1).collect { if (it) refreshAll() else reached(false) } }
-        scope.launch { platform.visible.drop(1).collect { if (it) { flush(); if (now() - home.at > 5 * 60_000) refreshAll() } } }
+        scope.launch { platform.visible.drop(1).collect { if (it) { flush(); claimOwned(); updater?.resumed(); if (now() - home.at > 5 * 60_000) refreshAll() } } }
     }
     fun refreshAll(): Job {
         loadConfig()
         if (user != null) { loadInbox(); loadOrders() }
-        flush()
+        flush(); claimOwned()
         return loadHome()
     }
     private fun loadConfig() {
@@ -336,6 +338,49 @@ class AppGraph(
             done(result)
         }
     }
+    // App store purchases ---------------------------------------------------------
+    /** Order to purchase token, while our server has not answered about it. Nothing is saved: the store itself keeps every purchase until the server is done. */
+    val claims = mutableStateMapOf<String, String>()
+    /** The server's last answer about a purchase. An open page takes it at once, so its Pay button cannot come back in between. */
+    var claimed by mutableStateOf<Order?>(null)
+        private set
+    private var claiming: Job? = null
+    /** Brings the server anything the store still holds, so a crash or a lost connection never loses a payment. */
+    fun claimOwned() {
+        val store = platform.store ?: return
+        if (user == null || claiming?.isActive == true) return
+        claiming = scope.launch { store.owned()?.forEach { claim(it) } }
+    }
+    suspend fun claim(b: Bought) {
+        val s = session
+        claims[b.orderId] = b.token
+        while (s == session) {
+            try {
+                val o = api.claim(b.orderId, b.token)
+                if (s != session) return
+                if (o != null) { claimed = o; keep(o) }
+                claims.remove(b.orderId)
+                return
+            } catch (e: ApiException) {
+                if (s != session) return
+                if (e.offline) reached(false)
+                // Money may be on its way, so only a clear no ends this. The server checks again by itself as well.
+                if (!e.temporary) { claims.remove(b.orderId); if (e.code != "not_found") say = e.message; return }
+            }
+            delay(8_000); platform.visible.first { it }
+        }
+    }
+
+    // App updates -------------------------------------------------------------
+    private val pretend by lazy { PretendUpdater(scope) }
+    val updater: Updater? get() = if (demo != null) pretend else platform.updater
+    private var skipped by mutableStateOf(platform.read("skipped")?.toIntOrNull() ?: 0)
+    /** A newer version this phone can really get. */
+    val update: AppUpdate? get() = config.update?.takeIf { it.version > platform.versionCode && updater != null && (demo != null || platform.channel != "direct" || it.url.isNotEmpty()) }
+    val updateCard: AppUpdate? get() = update?.takeIf { !mustUpdate && it.version > skipped }
+    val updateGate: AppUpdate? get() = update?.takeIf { mustUpdate }
+    fun notNow(u: AppUpdate) { skipped = u.version; if (demo == null) platform.write("skipped", "${u.version}") }
+
     /** Half-typed UTRs by order, so the digits follow the person from the payment page to the order page. */
     val utrDrafts = mutableMapOf<String, String>()
     fun sendUtr(order: String, utr: String) { userId?.let { outbox.add(it, "utr", order, utr); flush() } }

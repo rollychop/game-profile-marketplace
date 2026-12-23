@@ -23,6 +23,10 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     var down by mutableStateOf(false)
     var layouts by mutableStateOf(false)
     var look by mutableStateOf("Night")
+    /** Which way to pay a new order gets, as the CMS would decide. */
+    var pay by mutableStateOf(PAY[0])
+    /** 0 no update, 1 optional, 2 required. */
+    var update by mutableStateOf(0)
     private suspend fun net(wait: Long = latency) { if (down) throw ApiException("offline", "Can't reach the server. Check your internet and try again."); delay(wait) }
 
     private var data: Bundle? = null
@@ -65,7 +69,8 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     private fun Card.live() = copy(status = state(id, status))
     private suspend fun cards() = load().listings.map { it.card().live() }
 
-    override suspend fun config(): AppConfig { net(0); return load().config.let { it.copy(theme = LOOKS[look] ?: it.theme, screens = if (layouts) listOf("listing", "about") else listOf("about")) } }
+    override suspend fun config(): AppConfig { net(0); return load().config.let { it.copy(theme = LOOKS[look] ?: it.theme, screens = if (layouts) listOf("listing", "about") else listOf("about"),
+        minAppVersion = if (update == 2) NEXT.version else 1, update = NEXT.takeIf { update > 0 }) } }
     override suspend fun home(): Home {
         net()
         return Home(load().home.sections.map {
@@ -109,7 +114,7 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     private fun put(o: Order) = o.also { n -> orders.indexOfFirst { it.id == n.id }.let { if (it < 0) orders.add(0, n) else orders[it] = n } }
     private fun find(id: String) = orders.find { it.id == id } ?: throw ApiException("not_found", "Order not found.", status = 409)
     private fun Order.to(status: String, note: String = "") =
-        put(copy(status = status, note = note, payment = payment.takeIf { status == "reserved" }, canSubmitUtr = canSubmitUtr && status == "reserved", events = events + OrderEvent(status, note, now())))
+        put(copy(status = status, note = note, payment = payment.takeIf { status == "reserved" }, canSubmitUtr = canSubmitUtr && status == "reserved", paying = false, events = events + OrderEvent(status, note, now())))
     private fun tell(o: Order, title: String, body: String) { notes.add(0, Note(notes.size + 1, "order", title, body, "order/${o.id}", null, now())) }
 
     override suspend fun createOrder(listingId: Int, price: Int): Order {
@@ -124,9 +129,9 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
         if (card.sold) throw ApiException("sold", "Someone else bought this one. You were not charged.", status = 409)
         val id = "demo-${Random.nextInt(100_000, 999_999)}"
         val code = "OR-${Random.nextInt(0x10000, 0xFFFFF).toString(16).uppercase()}"
-        // Alternates, so a tester sees both checkouts.
-        val upi = orders.size % 2 == 0
-        val action = if (upi) PayAction.Upi("Test Payee", "test@example", card.price, code, "upi://pay?pa=test@example&pn=Test%20Payee&am=${card.price}.00&cu=INR", QR, 2) else PayAction.OpenUrl("demo:$id")
+        val way = if (pay == PAY[0]) PAY[1 + orders.size % 3] else pay
+        val upi = way == PAY[1]
+        val action = if (way == PAY[3]) PayAction.Play("profile_${card.price}", "demo", id, card.price, true) else if (upi) PayAction.Upi("Test Payee", "test@example", card.price, code, "upi://pay?pa=test@example&pn=Test%20Payee&am=${card.price}.00&cu=INR", QR, 2) else PayAction.OpenUrl("demo:$id")
         return put(Order(id, code, card.price, "reserved", createdAt = now(), expiresAt = now() + (if (upi) 15 else 10) * 60_000L, listing = card, payment = action, canSubmitUtr = upi, events = listOf(OrderEvent("reserved", "", now()))))
     }
 
@@ -135,6 +140,7 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
         for (o in orders.toList()) {
             val since = now() - o.events.last().at
             when {
+                o.paying && since > step -> { o.to("paid"); tell(o, "Payment received", "Order ${o.code}: we are preparing your login.") }
                 o.status == "reserved" && now() > (o.expiresAt ?: Long.MAX_VALUE) -> o.to("expired", "The hold ran out before payment.")
                 o.status == "submitted" && since > step -> { o.to("paid"); tell(o, "Payment received", "Order ${o.code}: we are preparing your login.") }
                 o.status == "paid" && since > step -> { put(o.to("ready").copy(hasLogin = true)); tell(o, "Your login is ready", "Open order ${o.code} to see it.") }
@@ -158,6 +164,17 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
         find(id).let { if (it.utrLast4 == utr.takeLast(4)) return it }
         return put(find(id).to("submitted").copy(utrLast4 = utr.takeLast(4)))
     }
+    override suspend fun claim(id: String, token: String): Order? {
+        net()
+        val o = find(id)
+        if (o.status != "reserved" || o.paying) return o
+        when (token.split(':').getOrNull(1)) {
+            "paid" -> payDemo(id, true)
+            "later" -> put(o.copy(paying = true, events = o.events.dropLast(1) + o.events.last().copy(at = now())))
+            else -> payDemo(id, false)
+        }
+        return find(id)
+    }
     override suspend fun cancel(id: String): Order { net(); return find(id).to("cancelled", "You cancelled this order.") }
     override suspend fun reveal(id: String): Credentials { net(); find(id); return Credentials("Email", "demo.player@example.com", "Demo-Pass-42", "1. Sign in with the login type above.\n2. Change the password.\n3. Add your own recovery phone.") }
     override suspend fun finish(id: String, works: Boolean, problem: String): Order { net(); return put(find(id).to(if (works) "completed" else "disputed", problem).copy(hasLogin = true)) }
@@ -177,7 +194,10 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     override suspend fun leave(id: Int): Event { val e = event(id); return if (e.player == null) e else put(e.copy(player = null, joined = e.joined - 1)) }
     override suspend fun screen(name: String, listing: Int?): ScreenPage? { net(); return load().screens[if (listing != null) "$name:$listing" else name] }
 
-    private companion object {
+    companion object {
+        val PAY = listOf("Mix", "UPI", "Gateway", "Google Play")
+
+        val NEXT = AppUpdate(999, "1.0", "Pay with Google Play.\nUpdates inside the app.", size = 6_400_000)
         /** The other looks from the backend's theme.ts. */
         val LOOKS = mapOf(
             "Paper" to ThemeSpec(look("F1EFE6 FFFFFF E6E3D6 D3CFBF 7C7A6D 1B1D1A 57594F B23A12 FFFFFF 0B6B4F 7A5200 B3261E"), 2, 2),

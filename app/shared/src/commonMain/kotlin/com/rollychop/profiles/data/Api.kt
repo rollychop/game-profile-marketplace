@@ -53,6 +53,8 @@ interface Api {
     suspend fun orders(): List<Order>
     suspend fun order(id: String): Order
     suspend fun submitUtr(id: String, utr: String): Order
+    /** Passes on what the app store gave us. Null when the order belongs to someone else. */
+    suspend fun claim(id: String, token: String): Order?
     suspend fun cancel(id: String): Order
     suspend fun reveal(id: String): Credentials
     suspend fun finish(id: String, works: Boolean, problem: String): Order
@@ -66,7 +68,7 @@ interface Api {
     suspend fun screen(name: String, listing: Int? = null): ScreenPage?
 }
 
-class HttpApi(private val base: String, private val install: String, private val token: () -> String?, private val onSignedOut: (String) -> Unit) : Api {
+class HttpApi(private val base: String, private val install: String, private val app: String, private val token: () -> String?, private val onSignedOut: (String) -> Unit) : Api {
     private val http = HttpClient {
         install(HttpTimeout) { requestTimeoutMillis = 20_000; connectTimeoutMillis = 10_000 }
     }
@@ -77,6 +79,7 @@ class HttpApi(private val base: String, private val install: String, private val
                 this.method = method
                 url { query.forEach { (k, v) -> parameters.append(k, v) } }
                 header("x-install", install)
+                header("x-app", app)
                 sent?.let { bearerAuth(it) }
                 if (body != null) { contentType(ContentType.Application.Json); setBody(body.toString()) }
             }
@@ -128,6 +131,10 @@ class HttpApi(private val base: String, private val install: String, private val
     override suspend fun orders(): List<Order> = get<Orders>("orders").items
     override suspend fun order(id: String): Order = get("orders/$id")
     override suspend fun submitUtr(id: String, utr: String): Order = post("orders/$id/utr") { put("utr", utr) }
+    override suspend fun claim(id: String, token: String): Order? {
+        val text = raw(HttpMethod.Post, "orders/$id/play", body = buildJsonObject { put("token", token) })
+        return if (runCatching { "id" in (AppJson.parseToJsonElement(text) as JsonObject) }.getOrDefault(true)) decode<Order>(text) else null
+    }
     override suspend fun cancel(id: String): Order = post("orders/$id/cancel")
     override suspend fun reveal(id: String): Credentials = post("orders/$id/reveal")
     override suspend fun finish(id: String, works: Boolean, problem: String): Order = post("orders/$id/finish") { put("works", works); put("problem", problem) }

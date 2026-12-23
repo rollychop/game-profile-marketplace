@@ -45,6 +45,7 @@ fun HomeScreen(g: AppGraph, bottom: Dp) {
         Pull({ g.refreshAll() }, Modifier.fillMaxSize().clipToBounds()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(room(20))) {
                 item("search") { SearchDoor { g.go(Tab.Browse) } }
+                g.updateCard?.let { u -> item("new") { UpdateCard(g, u, Modifier.padding(horizontal = Gutter)) } }
                 if (g.mustUpdate) item("update") { Panel(Modifier.padding(horizontal = Gutter)) { Mark("Please update the app", Icons.alert, Ink.pending); Text("This version is too old to buy safely. You can still look around and open your orders.", type.small, Ink.muted) } }
                 if (home.error != null && home.data != null) item("stale") { StaleNote("Offline. Saved ${ago(home.at)}.", Modifier.padding(horizontal = Gutter)) { g.refreshAll() } }
                 val data = home.data

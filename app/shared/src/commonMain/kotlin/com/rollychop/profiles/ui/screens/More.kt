@@ -90,6 +90,7 @@ fun SettingsScreen(g: AppGraph) {
                 // Always here, even when the server leaves them out of the bottom bar.
                 if (Tab.Orders !in g.tabs) Go("Your orders") { g.open(Route.TabPage(Tab.Orders)) }
                 if (Tab.Saved !in g.tabs) Go("Saved profiles") { g.open(Route.TabPage(Tab.Saved)) }
+                if (!g.mustUpdate) g.update?.let { u -> Line("Update ready") { UpdateCard(g, u) } }
                 Go("How worth is worked out") { g.open(Route.Page("about")) }
                 if (g.anySale) Line("How buying works") { Para("Pick a profile and pay. We hold it for you while you pay.", "Once we see your payment, we prepare the login and send it to your order page.", "Sign in, change the password and the linked email, then tell us it works. If it does not, report it from the same page.") }
                 Line("Stay safe") { Para("Pay only from the payment page in this app. We never ask for money in a chat.", "Never share your own OTP or password with anyone, including us.", "We sell only where the publisher allows it. An account can still be banned or claimed back.") }
@@ -124,6 +125,10 @@ private fun DemoSwitches(g: AppGraph, demo: DemoApi) = Panel(gap = 4.dp) {
     Text("Try things out", type.strong)
     Switch("Pretend to be offline", demo.down) { demo.down = it; g.refreshAll() }
     Switch("Profile pages drawn by the server", demo.layouts) { demo.layouts = it; g.refreshAll() }
+    Text("How new orders are paid", type.label, Ink.muted, Modifier.padding(top = 8.dp))
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { DemoApi.PAY.forEach { name -> Chip(name, demo.pay == name) { demo.pay = name } } }
+    Text("App update", type.label, Ink.muted, Modifier.padding(top = 8.dp))
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { listOf("None", "Optional", "Required").forEachIndexed { i, name -> Chip(name, demo.update == i) { demo.update = i; g.refreshAll() } } }
     Text("Look", type.label, Ink.muted, Modifier.padding(top = 8.dp))
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { listOf("Night", "Paper", "Harbour").forEach { name -> Chip(name, demo.look == name) { demo.look = name; g.refreshAll() } } }
 }

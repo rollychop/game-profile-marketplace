@@ -59,7 +59,7 @@ fun CheckoutScreen(g: AppGraph, id: Int) {
             }
             problem?.let { p ->
                 Panel(gap = 10.dp) {
-                    Mark(when (p.code) { "sold" -> "Just sold"; "reserved" -> "On hold"; "price_changed" -> "Price changed"; "open_order" -> "Unpaid order"; "not_for_sale" -> "Not for sale"; else -> "That did not work" }, Icons.alert, Ink.danger)
+                    Mark(when (p.code) { "sold" -> "Just sold"; "reserved" -> "On hold"; "price_changed" -> "Price changed"; "open_order" -> "Unpaid order"; "not_for_sale" -> "Not for sale"; "no_method" -> "Can't pay here yet"; "store_busy" -> "One moment"; "update" -> "Update needed"; else -> "That did not work" }, Icons.alert, Ink.danger)
                     Text(p.message, type.small)
                     when (p.code) {
                         "open_order" -> p.orderId?.let { o -> Btn("Open that order", look = Look.Plain) { g.replace(Route.OrderPage(o)) } }
@@ -111,6 +111,10 @@ fun PayScreen(g: AppGraph, id: String) {
     // Only the server knows when money arrived, so keep asking while this page is open.
     // It starts empty on purpose: an old payment code must never be shown.
     LaunchedEffect(id) { g.poll({ if (load.error == null) 3000 else 6000 }) { g.load(load, private = true) { g.api.order(id) }.join(); true } }
+    // Held until the page has it, which also drops a poll that was asked before the payment.
+    var seen by remember { mutableStateOf(g.claimed) }
+    val answer = g.claimed?.takeIf { it.id == id && it !== seen }
+    LaunchedEffect(g.claimed) { answer?.let { load.changed(it); seen = it } }
     val o = load.data
     // The order list hears first when a waiting UTR has been accepted, and it is on the phone when there is no internet.
     val listed = g.orders.data?.find { it.id == id }
@@ -149,7 +153,10 @@ fun PayScreen(g: AppGraph, id: String) {
             }
             if (o.note.isNotEmpty()) Panel { Mark("Please check", Icons.alert, Ink.pending); Text(o.note, type.small) }
             if (waiting != null) UtrWaiting(g, waiting)
+            val paying = o.paying || id in g.claims || answer?.paying == true
+            if (paying) StoreWaiting()
             when (val p = o.payment.takeIf { left > 0 }) {
+                is PayAction.Play -> if (!paying) StorePay(g, p)
                 // With a UTR on its way there is nothing left to pay, so the ways to pay are gone too.
                 is PayAction.Upi -> if (waiting == null && status == "reserved") UpiPay(g, p, utr) { g.sendUtr(id, it) }
                 is PayAction.OpenUrl -> {
@@ -171,12 +178,12 @@ fun PayScreen(g: AppGraph, id: String) {
                 is PayAction.Unknown -> Empty(Icons.alert, "Please update the app", "This payment method needs a newer version.")
                 null -> {
                     val late = left <= 0 && waiting == null && status == "reserved" && o.canSubmitUtr
-                    if (waiting == null) Text(if (left > 0) "One moment…" else if (late) "The hold has run out. If you sent the money, enter the UTR below. Don't pay now." else "The hold has run out. If you sent the money, wait here. We are checking.", color = Ink.muted)
+                    if (waiting == null && !paying) Text(if (left > 0) "One moment…" else if (late) "The hold has run out. If you sent the money, enter the UTR below. Don't pay now." else "The hold has run out. If you sent the money, wait here. We are checking.", color = Ink.muted)
                     // The money may have left just before the hold did, and the server still takes a late UTR.
                     if (late) Panel(gap = 14.dp) { Text("Already sent the money?", type.strong); UtrForm(2, utr) { g.sendUtr(id, it) } }
                 }
             }
-            if (waiting == null || waiting.refused != null) Btn("Cancel order", Modifier.fillMaxWidth(), Look.Quiet, enabled = !busy) {
+            if (!paying && (waiting == null || waiting.refused != null)) Btn("Cancel order", Modifier.fillMaxWidth(), Look.Quiet, enabled = !busy) {
                 overlay.show("Cancel this order?") {
                     Column(Modifier.padding(Gutter), Arrangement.spacedBy(10.dp)) {
                         Text("The profile goes back on sale. If you already sent the money, don't cancel.", color = Ink.muted)
@@ -188,6 +195,45 @@ fun PayScreen(g: AppGraph, id: String) {
             Spacer(Modifier.height(12.dp))
         }
     }
+}
+
+/** Google's sheet does the paying. Our server asks Google if it is true. */
+@Composable
+private fun StorePay(g: AppGraph, p: PayAction.Play) {
+    val overlay = LocalOverlay.current
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    Text("Google Play opens on top of the app. You pay there with the methods saved in your Google account.", color = Ink.muted)
+    problem?.let { Panel { Mark("Not paid", Icons.alert, Ink.danger); Text(it, type.small) } }
+    Btn("Pay ${rupees(p.amount)} with Google Play", Modifier.fillMaxWidth(), icon = Icons.lock, busy = busy, enabled = !g.offline) {
+        problem = null
+        val store = g.platform.store
+        if (p.test) overlay.show("Test payment") {
+            Column(Modifier.padding(Gutter), Arrangement.spacedBy(10.dp)) {
+                Text("No real money moves. This stands in for Google's own sheet.", color = Ink.muted)
+                listOf(Triple("paid", "Pay ${rupees(p.amount)}", Look.Main), Triple("later", "Pay slowly, like cash", Look.Plain), Triple("fail", "Make it fail", Look.Plain)).forEach { (kind, text, look) ->
+                    Btn(text, Modifier.fillMaxWidth(), look) { overlay.close(); g.scope.launch { g.claim(Bought(p.profileId, "test:$kind:${p.profileId}:${p.accountId}:${p.productId}:${now()}")) } }
+                }
+            }
+        } else if (store == null) problem = "This copy of the app was not installed from Google Play. Get it there, then pay."
+        else {
+            busy = true
+            // Outside the screen, so closing it cannot lose the answer.
+            g.scope.launch {
+                when (val a = store.buy(p)) {
+                    is StoreAnswer.Done -> { busy = false; g.claim(a.bought) }
+                    StoreAnswer.Closed -> busy = false
+                    is StoreAnswer.Failed -> { busy = false; problem = a.message }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StoreWaiting() = Panel(gap = 6.dp) {
+    Mark("Waiting for Google Play", Icons.clock, Ink.pending)
+    Text("Google is confirming your payment. Some ways to pay take longer. Don't pay again.", type.small, Ink.muted)
 }
 
 @Composable

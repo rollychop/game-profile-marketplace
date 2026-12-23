@@ -43,6 +43,8 @@ Status: checked (14 findings, all taken except cutting the server-driven profile
 - `Blocks` renderer for screens, home blocks and pages. Unknown block: skipped. Broken tree: native screen. Payment, sign-in and login reveal are always native.
 - The 18 review fixes.
 
+Google Play payments and app updates: see `PLAY.md`.
+
 ## 4. Tests
 - Backend: game modes, field changes with old values, filters, theme contrast, screens fill and limits, tournaments, ETag.
 - App unit: store trimming and private wipe, outbox order, rollback, cancel-out, account change, restart in the middle of sending.

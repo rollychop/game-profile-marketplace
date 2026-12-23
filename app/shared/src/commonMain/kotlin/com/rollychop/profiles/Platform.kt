@@ -2,6 +2,8 @@ package com.rollychop.profiles
 
 import androidx.compose.runtime.Composable
 import com.rollychop.profiles.data.Disk
+import com.rollychop.profiles.data.Store
+import com.rollychop.profiles.data.Updater
 import kotlinx.coroutines.flow.StateFlow
 
 /** Everything the shared code needs from the phone. One class per platform implements it. */
@@ -10,6 +12,10 @@ interface Platform {
     val versionName: String
     /** Empty in test builds: the app then runs on dummy data and Settings can point it at a server. */
     val apiUrl: String
+    /** How this copy got here: play, direct or ios. It decides which payments and updates are allowed. */
+    val channel: String get() = "direct"
+    val store: Store? get() = null
+    val updater: Updater? get() = null
     /** Small settings that must survive. Cached screens go to [disk], which may be emptied. */
     fun read(key: String): String?
     fun write(key: String, value: String?)

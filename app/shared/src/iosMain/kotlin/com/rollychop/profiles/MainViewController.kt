@@ -12,13 +12,14 @@ import platform.darwin.dispatch_get_main_queue
 
 /** First version for iOS. Before release: keep "token" in the Keychain and hide the login page in the app switcher. */
 class IosPlatform : Platform {
-    private val store = NSUserDefaults.standardUserDefaults
+    private val defaults = NSUserDefaults.standardUserDefaults
     private fun info(key: String) = NSBundle.mainBundle.objectForInfoDictionaryKey(key) as? String
     override val versionCode = info("CFBundleVersion")?.toIntOrNull() ?: 1
     override val versionName = info("CFBundleShortVersionString") ?: "0.1.0"
+    override val channel = "ios"
     override val apiUrl = info("ApiUrl").orEmpty()
-    override fun read(key: String): String? = store.stringForKey(key)
-    override fun write(key: String, value: String?) = if (value == null) store.removeObjectForKey(key) else store.setObject(value, key)
+    override fun read(key: String): String? = defaults.stringForKey(key)
+    override fun write(key: String, value: String?) = if (value == null) defaults.removeObjectForKey(key) else defaults.setObject(value, key)
     override fun open(url: String): Boolean {
         val u = NSURL.URLWithString(url) ?: return false
         if (!UIApplication.sharedApplication.canOpenURL(u)) return false

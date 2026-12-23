@@ -31,7 +31,7 @@ import kotlinx.coroutines.*
 
 private data class Look3(val word: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color, val line: String)
 
-private fun look(o: Order) = when (o.status) {
+private fun look(o: Order) = if (o.paying) Look3("Confirming your payment", Icons.clock, Ink.pending, "Google is still checking it. Some ways to pay take longer. Don't pay again.") else when (o.status) {
     "reserved" -> Look3("Waiting for payment", Icons.clock, Ink.pending, "Pay before the hold runs out.")
     "submitted" -> Look3("Checking your payment", Icons.clock, Ink.pending, "We are matching UTR ending ${o.utrLast4 ?: ""} with our bank.")
     "paid" -> Look3("Preparing your login", Icons.clock, Ink.pending, "You will have it within ${o.handoverHours} hours. Never share your own OTP with anyone.")
@@ -97,7 +97,7 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
     LaunchedEffect(g.orderChanged) { if (g.orderChanged > 0) g.orders.data?.find { it.id == r.id }?.let(load::changed) }
     // Starts again when a finished order becomes active, for example after a late UTR.
     LaunchedEffect(r.id, o?.active, g.orderChanged) {
-        g.poll({ if (g.demo != null) 2500 else 10_000 }) { g.loadOrder(load, r.id).join(); load.data?.active != false || load.error != null }
+        g.poll({ if (g.demo != null) 2500 else 10_000 }) { g.loadOrder(load, r.id).join(); load.data?.let { it.active || it.paying } != false || load.error != null }
     }
     var busy by remember { mutableStateOf(false) }
     fun act(block: suspend () -> Unit) { if (busy) return; busy = true; scope.launch { try { block(); g.loadOrders() } catch (e: ApiException) { overlay.say(e.message) } finally { busy = false } } }
@@ -105,7 +105,7 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
     Column(Modifier.fillMaxSize().background(Ink.bg).imePadding().navigationBarsPadding()) {
         TopBar("Order", g::back)
         if (o == null) { if (load.error != null) Empty(Icons.alert, "Can't load this order", load.error!!.message) else Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
-        val look = look(o)
+        val look = look(if (o.id in g.claims) o.copy(paying = true) else o)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
             Receipt(o.listing, o.amount, o.code, r.justPaid) { g.open(Route.Listing(o.listing.id, "order")) }
             if (load.error != null) StaleNote("Offline. Saved ${ago(load.at)}.") { g.loadOrder(load, r.id) }
@@ -117,7 +117,8 @@ fun OrderScreen(g: AppGraph, r: Route.OrderPage) {
             }
             val waiting = g.outbox.find(g.userId, o.id, "utr")
             // The payment page trusts the order list, so the list gets this newer answer first.
-            if (o.status == "reserved" && waiting == null) Btn("Pay ${rupees(o.amount)}", Modifier.fillMaxWidth()) { g.keep(o); g.replace(Route.Pay(o.id)) }
+            val paying = o.paying || o.id in g.claims
+            if (o.status == "reserved" && waiting == null && !paying) Btn("Pay ${rupees(o.amount)}", Modifier.fillMaxWidth()) { g.keep(o); g.replace(Route.Pay(o.id)) }
             if (waiting != null) UtrWaiting(g, waiting)
             if (waiting == null && o.canSubmitUtr && o.status != "reserved") Panel(gap = 14.dp) {
                 Text("Already sent the money?", type.strong)

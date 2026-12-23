@@ -7,7 +7,8 @@ plugins {
 
 // Real releases: put storeFile, storePassword, keyAlias and keyPassword in app/keystore.properties, which git ignores.
 val signing = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
-// ./gradlew :androidApp:assembleRelease -PapiUrl=https://api.example.com
+// ./gradlew :androidApp:assembleDirectRelease -PapiUrl=https://api.example.com
+// ./gradlew :androidApp:bundlePlayRelease -PapiUrl=https://api.example.com
 val apiUrl = providers.gradleProperty("apiUrl").getOrElse("")
 require(apiUrl.isEmpty() || apiUrl.startsWith("https://")) { "apiUrl must start with https://" }
 
@@ -18,8 +19,8 @@ android {
         applicationId = "com.rollychop.profiles"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
         // Test builds may talk to a laptop on the same Wi-Fi. Builds with a fixed server only use https.
         manifestPlaceholders["cleartext"] = apiUrl.isEmpty().toString()
@@ -32,6 +33,12 @@ android {
             keyAlias = signing.getProperty("keyAlias")
             keyPassword = signing.getProperty("keyPassword")
         }
+    }
+    // Same app, two ways to reach a phone. Google Play has its own rules about payments and updates.
+    flavorDimensions += "channel"
+    productFlavors {
+        create("direct") { dimension = "channel"; isDefault = true }
+        create("play") { dimension = "channel" }
     }
     buildTypes {
         release {
@@ -48,4 +55,7 @@ dependencies {
     implementation(project(":shared"))
     implementation(libs.activity.compose)
     implementation(libs.compose.ui)
+    implementation(libs.coroutines.core)
+    "playImplementation"(libs.play.billing)
+    "playImplementation"(libs.play.update)
 }

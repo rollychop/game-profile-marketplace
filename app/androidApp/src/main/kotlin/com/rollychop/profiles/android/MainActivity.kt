@@ -13,7 +13,7 @@ import com.rollychop.profiles.App
 import com.rollychop.profiles.AppGraph
 
 class ProfilesApp : Application() {
-    val platform by lazy { AndroidPlatform(this, BuildConfig.API_URL, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) }
+    val platform by lazy { AndroidPlatform(this, BuildConfig.API_URL, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME).also { it.connect(this) } }
     val graph by lazy { AppGraph(platform) }
 }
 

@@ -10,6 +10,7 @@ import com.rollychop.profiles.model.Link
 import com.rollychop.profiles.model.Node
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
@@ -104,6 +105,26 @@ abstract class Screens {
         assertTrue(g.orders.data!!.all { it.payment == null } || g.orders.at > 0)
         s.ui { s.scene.close() }
     }
+    /** Google Play's way to pay and both kinds of update, in a light look. */
+    protected fun store(tag: String, w: Int, h: Int, font: Float) {
+        val s = Stage(w, h, font); val g = s.g
+        s.ui { s.api.look = "Harbour"; s.api.pay = "Google Play"; s.api.update = 1; g.refreshAll() }
+        s.until("the update card") { g.updateCard != null }; s.shot("$tag-1-update-card", 2000)
+        s.ui { g.updater!!.start(g.update!!, false) }; s.shot("$tag-2-update-loading", 1000)
+        s.until("the download") { g.updater!!.step.value == com.rollychop.profiles.data.UpdateStep.Ready }; s.shot("$tag-3-update-ready", 600)
+        s.ui { g.notNow(g.update!!) }
+        val session = runBlocking { s.api.verify("you@example.com", "123456") }
+        val card = runBlocking { s.api.listings(Filters(game = "squad"), 0, 9).items.first { it.status == "available" } }
+        val o = runBlocking { s.api.createOrder(card.id, card.price) }
+        s.ui { g.signedIn(session); g.open(Route.Pay(o.id)) }; s.shot("$tag-4-pay")
+        val p = o.payment as com.rollychop.profiles.model.PayAction.Play
+        s.ui { g.scope.launch { g.claim(com.rollychop.profiles.data.Bought(o.id, "test:later:${o.id}:${p.accountId}:${p.productId}:1")) } }
+        s.until("the slow payment") { runBlocking { s.api.order(o.id) }.paying }; s.shot("$tag-5-waiting")
+        s.ui { g.stack.clear(); g.open(Route.OrderPage(o.id)) }; s.shot("$tag-6-order-waiting")
+        s.ui { g.replace(Route.Settings) }; s.shot("$tag-7-settings")
+        s.ui { s.api.update = 2; g.stack.clear(); g.refreshAll() }; s.until("the update page") { g.updateGate != null }; s.shot("$tag-8-update-needed")
+        s.ui { s.scene.close() }
+    }
     /** Every look has to hold up on the busiest screens. */
     protected fun looks(name: String) {
         val s = Stage(412, 915, 1f); val g = s.g
@@ -114,6 +135,11 @@ abstract class Screens {
         s.ui { s.scene.close() }
     }
     private fun api(s: Stage) = s.api
+}
+
+class StoreScreensTest : Screens() {
+    @Test fun phone() = store("store", 412, 915, 1f)
+    @Test fun smallWithBigText() = store("storebig", 360, 640, 1.6f)
 }
 
 /** A layout made to break things must still draw. */

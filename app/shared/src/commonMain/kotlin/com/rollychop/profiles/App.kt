@@ -84,7 +84,9 @@ fun App(g: AppGraph) = Theme {
                     },
                 ) { (_, route) ->
                     CompositionLocalProvider(LocalShared provides (this@SharedTransitionLayout to this@AnimatedContent)) {
-                        if (route == null) Tabs(g, holder, NAV + nav)
+                        val gate = g.updateGate
+                        if (route == null && gate != null) UpdateGate(g, gate)
+                        else if (route == null) Tabs(g, holder, NAV + nav)
                         else holder.SaveableStateProvider(route.toString()) {
                             when (route) {
                                 is Route.Listing -> ListingScreen(g, route)
@@ -108,7 +110,7 @@ fun App(g: AppGraph) = Theme {
                     }
                 }
             }
-            AnimatedVisibility(g.stack.isEmpty(), Modifier.align(Alignment.BottomCenter), enter = slideInVertically(spring(1f, 500f)) { it } + fadeIn(), exit = slideOutVertically(tween(160)) { it } + fadeOut()) { NavBar(g, nav) }
+            AnimatedVisibility(g.stack.isEmpty() && g.updateGate == null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(spring(1f, 500f)) { it } + fadeIn(), exit = slideOutVertically(tween(160)) { it } + fadeOut()) { NavBar(g, nav) }
             g.platform.Back(overlay.open) { overlay.close() }
             OverlayHost(overlay, if (g.stack.isEmpty()) NAV else 72.dp)
         }
