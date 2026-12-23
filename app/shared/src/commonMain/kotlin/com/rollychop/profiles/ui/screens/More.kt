@@ -95,6 +95,7 @@ fun SettingsScreen(g: AppGraph) {
                 if (g.anySale) Line("How buying works") { Para("Pick a profile and pay. We hold it for you while you pay.", "Once we see your payment, we prepare the login and send it to your order page.", "Sign in, change the password and the linked email, then tell us it works. If it does not, report it from the same page.") }
                 Line("Stay safe") { Para("Pay only from the payment page in this app. We never ask for money in a chat.", "Never share your own OTP or password with anyone, including us.", "We sell only where the publisher allows it. An account can still be banned or claimed back.") }
                 Line("About") { Para("Version ${g.platform.versionName}", "Not linked to, or approved by, any game publisher. All artwork is our own.", "Fonts: Big Shoulders and Manrope, both under the SIL Open Font License 1.1.") }
+                if (g.ads.spec != null && g.ads.choices?.collectAsState()?.value == true) Go("Ad choices") { g.ads.openChoices() }
                 if (g.config.supportUrl.isNotEmpty()) Go("Get help") { g.platform.open(g.config.supportUrl) }
             }
             g.demo?.let { DemoSwitches(g, it) }
@@ -125,6 +126,7 @@ private fun DemoSwitches(g: AppGraph, demo: DemoApi) = Panel(gap = 4.dp) {
     Text("Try things out", type.strong)
     Switch("Pretend to be offline", demo.down) { demo.down = it; g.refreshAll() }
     Switch("Profile pages drawn by the server", demo.layouts) { demo.layouts = it; g.refreshAll() }
+    Switch("Show test ads", demo.ads) { demo.ads = it; g.refreshAll() }
     Text("How new orders are paid", type.label, Ink.muted, Modifier.padding(top = 8.dp))
     FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { DemoApi.PAY.forEach { name -> Chip(name, demo.pay == name) { demo.pay = name } } }
     Text("App update", type.label, Ink.muted, Modifier.padding(top = 8.dp))

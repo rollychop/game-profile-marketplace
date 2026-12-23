@@ -9,6 +9,8 @@ coroutines = "1.11.0"
 activity = "1.13.1"
 billing = "9.2.1"
 appUpdate = "2.1.0"
+adsGoogle = "1.7.0"
+adsMeta = "6.22.1.0"
 compileSdk = "37"
 minSdk = "24"
 
@@ -30,6 +32,8 @@ coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", 
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 play-billing = { module = "com.android.billingclient:billing", version.ref = "billing" }
 play-update = { module = "com.google.android.play:app-update", version.ref = "appUpdate" }
+ads-google = { module = "com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk", version.ref = "adsGoogle" }
+ads-meta = { module = "com.google.ads.mediation:facebook", version.ref = "adsMeta" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

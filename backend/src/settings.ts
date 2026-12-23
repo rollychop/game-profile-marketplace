@@ -58,6 +58,17 @@ export const schemas = {
     play: z.object({ latest: version, min: version }),
     direct: z.object({ latest: version, min: version, file: z.string().regex(/^app-\d+-[0-9a-f]{12}\.apk$/).nullable(), size: z.number().int().min(0), sha256: z.string().regex(/^[0-9a-f]{64}$/).or(z.literal('')) }),
   }).refine((u) => u.play.min <= u.play.latest && u.direct.min <= u.direct.latest, 'The oldest version allowed cannot be newer than the latest one').refine((u) => u.direct.latest === 0 || !!u.direct.file, 'Upload the app file first'),
+  /** Ads in the app. The ad account's app number is part of the app build; `docs/ADS.md` says what goes where. */
+  ads: z.object({
+    enabled: z.boolean(),
+    /** The network's own sample ads. They pay nothing and are safe to tap. */
+    test: z.boolean(),
+    unit: z.string().regex(/^ca-app-pub-\d{16}\/\d{10}$/, 'It looks like ca-app-pub-1234567890123456/1234567890').or(z.literal('')),
+    personalised: z.boolean(),
+    channels: z.array(z.enum(['play', 'direct'])),
+    /** In the browse list: after the profile number `first`, then after every `every` more, `max` at most. */
+    browse: z.object({ enabled: z.boolean(), first: z.number().int().min(3).max(20), every: z.number().int().min(6).max(40), max: z.number().int().min(1).max(8) }),
+  }).refine((a) => !a.enabled || a.test || !!a.unit, 'Enter the ad unit before you show real ads'),
   notifications: z.record(z.string(), channels),
   theme,
   screens,
@@ -67,7 +78,6 @@ export const schemas = {
     tabs: z.array(z.enum(['home', 'browse', 'events', 'saved', 'orders'])).min(2).max(5).refine((t) => t[0] === 'home' && t.includes('browse') && new Set(t).size === t.length, 'Start with home, keep browse, and use each tab once'),
     supportUrl: z.url({ protocol: /^https$/ }).or(z.literal('')),
     handoverHours: z.number().int().min(1).max(168),
-    adsEnabled: z.boolean(),
     loginTypes: names(30).refine((a) => a.length > 0, 'Add at least one'),
   }),
 };
@@ -93,6 +103,7 @@ const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
     play: { prefix: 'profile_', prices: [], testPurchases: false },
   },
   update: { name: '', notes: '', play: { latest: 0, min: 0 }, direct: { latest: 0, min: 0, file: null, size: 0, sha256: '' } },
+  ads: { enabled: false, test: true, unit: '', personalised: false, channels: ['play', 'direct'], browse: { enabled: true, first: 4, every: 8, max: 3 } },
   notifications: Object.fromEntries(
     ['otp', 'payment_submitted', 'payment_rejected', 'order_paid', 'order_ready', 'order_completed', 'order_cancelled', 'refund_due', 'refunded', 'dispute_opened', 'event_joined', 'event_changed', 'broadcast'].map(
       (t) => [t, { push: t !== 'otp', email: !['payment_submitted', 'event_joined', 'event_changed', 'broadcast'].includes(t), sms: t === 'otp', whatsapp: ['order_paid', 'order_ready'].includes(t) }],
@@ -100,7 +111,7 @@ const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
   ),
   theme: PRESETS.Night!,
   screens: DEFAULT_SCREENS,
-  general: { appName: 'Game Profiles', tabs: ['home', 'browse', 'events', 'saved', 'orders'], supportUrl: '', handoverHours: 12, adsEnabled: false, loginTypes: ['Email', 'Phone', 'Social account', 'Console account', 'Game ID'] },
+  general: { appName: 'Game Profiles', tabs: ['home', 'browse', 'events', 'saved', 'orders'], supportUrl: '', handoverHours: 12, loginTypes: ['Email', 'Phone', 'Social account', 'Console account', 'Game ID'] },
 };
 
 export class Settings {

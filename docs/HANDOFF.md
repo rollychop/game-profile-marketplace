@@ -1,5 +1,5 @@
 # Handoff
-Updated 2026-12-23. Backend, CMS and app are built and tested; the owner tried 0.5.0 on a phone and likes the Harbour look best (it is not the default). 0.6.0 adds Google Play Billing, accepted payment modes and app updates: read `PLAY.md`.
+Updated 2026-12-23. Backend, CMS and app are built and tested; the owner tried 0.5.0 on a phone and likes the Harbour look best (it is not the default). 0.6.0 adds Google Play Billing, accepted payment modes and app updates: read `PLAY.md`. 0.7.0 adds ads, off by default in the backend and on (samples) in the dummy-data app: read `ADS.md`.
 
 ## Decisions
 - No brand names, only our own art, and no release until the legal questions are settled.

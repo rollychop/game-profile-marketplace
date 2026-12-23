@@ -33,6 +33,8 @@ import kotlinx.coroutines.*
 @Composable
 fun HomeScreen(g: AppGraph, bottom: Dp) {
     val home = g.home
+    remember { g.ads.again() }
+    LaunchedEffect(g.ads.spec) { g.ads.prime() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(g.config.appName.uppercase(), type.title, lines = if (roomy) 2 else 1, modifier = Modifier.weight(1f))
@@ -42,7 +44,7 @@ fun HomeScreen(g: AppGraph, bottom: Dp) {
             }
             IconBtn(Icons.gear, "Settings") { g.open(Route.Settings) }
         }
-        Pull({ g.refreshAll() }, Modifier.fillMaxSize().clipToBounds()) {
+        Pull({ g.ads.again(); g.refreshAll() }, Modifier.fillMaxSize().clipToBounds()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(room(20))) {
                 item("search") { SearchDoor { g.go(Tab.Browse) } }
                 g.updateCard?.let { u -> item("new") { UpdateCard(g, u, Modifier.padding(horizontal = Gutter)) } }
@@ -126,7 +128,7 @@ private fun LazyListScope.section(g: AppGraph, s: Section) {
                 Text(s.body, type.small, Ink.muted)
             }
         }
-        is Section.Ad -> item(key, "ad") { AdSpace(s.placement) }
+        is Section.Ad -> if (g.ads.shows(key)) item(key, "ad") { AdCard(g, key, Modifier.padding(horizontal = Gutter)) }
         is Section.Unknown -> Unit
     }
 }
@@ -154,10 +156,3 @@ private fun Hero(g: AppGraph, s: Section.Hero) {
         }
     }
 }
-
-/** Fixed height, so nothing jumps when an ad loads. The ad network's view goes inside later. */
-@Composable
-fun AdSpace(placement: String) =
-    Box(Modifier.padding(horizontal = Gutter).fillMaxWidth().height(60.dp).background(Ink.surface, Corner).semantics { contentDescription = "Advertisement, $placement" }, Alignment.TopStart) {
-        Text("Ad", type.label, Ink.muted, Modifier.padding(6.dp))
-    }

@@ -23,6 +23,7 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     var down by mutableStateOf(false)
     var layouts by mutableStateOf(false)
     var look by mutableStateOf("Night")
+    var ads by mutableStateOf(true)
     /** Which way to pay a new order gets, as the CMS would decide. */
     var pay by mutableStateOf(PAY[0])
     /** 0 no update, 1 optional, 2 required. */
@@ -70,10 +71,12 @@ class DemoApi(private val latency: Long = 350, internal var step: Long = 6_000) 
     private suspend fun cards() = load().listings.map { it.card().live() }
 
     override suspend fun config(): AppConfig { net(0); return load().config.let { it.copy(theme = LOOKS[look] ?: it.theme, screens = if (layouts) listOf("listing", "about") else listOf("about"),
-        minAppVersion = if (update == 2) NEXT.version else 1, update = NEXT.takeIf { update > 0 }) } }
+        minAppVersion = if (update == 2) NEXT.version else 1, update = NEXT.takeIf { update > 0 }, ads = AdSpec("admob", browse = AdSpec.Browse()).takeIf { ads }) } }
     override suspend fun home(): Home {
         net()
-        return Home(load().home.sections.map {
+        val all = load().home.sections
+        val list = all.indexOfLast { it is Section.Listings }.takeIf { it >= 0 } ?: all.size
+        return Home((all.take(list) + Section.Ad("ad1", "home_mid") + all.drop(list)).map {
             when (it) {
                 is Section.Rail -> it.copy(items = it.items.map { c -> c.live() })
                 is Section.Listings -> it.copy(items = it.items.map { c -> c.live() })

@@ -58,6 +58,7 @@ fun App(g: AppGraph) = Theme {
     val overlay = remember { Overlay() }
     val holder = rememberSaveableStateHolder()
     LaunchedEffect(g) { g.refreshAll() }
+    LaunchedEffect(g) { kotlinx.coroutines.delay(1500); g.ads.settle() }
     LaunchedEffect(g) { snapshotFlow { g.tab to g.stack.toList() }.collect { g.keepPlace() } }
     // A closed page starts fresh the next time it is opened.
     LaunchedEffect(g) {

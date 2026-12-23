@@ -1,6 +1,7 @@
 package com.rollychop.profiles
 
 import androidx.compose.runtime.Composable
+import com.rollychop.profiles.data.AdSource
 import com.rollychop.profiles.data.Disk
 import com.rollychop.profiles.data.Store
 import com.rollychop.profiles.data.Updater
@@ -16,6 +17,7 @@ interface Platform {
     val channel: String get() = "direct"
     val store: Store? get() = null
     val updater: Updater? get() = null
+    val ads: AdSource? get() = null
     /** Small settings that must survive. Cached screens go to [disk], which may be emptied. */
     fun read(key: String): String?
     fun write(key: String, value: String?)

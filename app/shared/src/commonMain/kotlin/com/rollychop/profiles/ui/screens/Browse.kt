@@ -39,6 +39,7 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
     val b = g.browse
     val f = g.filters
     val list = rememberLazyListState()
+    remember { g.ads.again() }
     var barShown by remember { mutableStateOf(true) }
     val hide = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
@@ -54,6 +55,10 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
     LaunchedEffect(f) { if (shownFor != f.toString()) { shownFor = f.toString(); list.scrollToItem(0); barShown = true } }
     LaunchedEffect(list) { snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 5 }.collect { if (it) g.loadMore() } }
 
+    // Nothing may cover an ad, or a tap meant for Filter could land on it.
+    val under = with(LocalDensity.current) { (bottom + BAR + 24.dp).roundToPx() }
+    val adBelow by remember(under) { derivedStateOf { list.layoutInfo.run { visibleItemsInfo.any { it.contentType == "ad" && it.offset + it.size > viewportEndOffset - under } } } }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             val focus = LocalFocusManager.current
@@ -63,7 +68,7 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
             GameTabs(g)
             Applied(g)
             Box(Modifier.weight(1f).nestedScroll(hide)) {
-                Pull(g::reloadBrowse, Modifier.fillMaxSize().clipToBounds()) {
+                Pull({ g.ads.again(); g.reloadBrowse() }, Modifier.fillMaxSize().clipToBounds()) {
                     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(Gutter, 4.dp, Gutter, bottom + BAR + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val data = b.data
                         when {
@@ -71,7 +76,11 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
                             data != null -> {
                                 if (b.error != null) item("stale") { StaleNote(if (g.browseLocal) "Offline. Showing profiles saved on this phone." else "Offline. Saved ${ago(b.at)}.") { g.reloadBrowse() } }
                                 item("count") { Text("${data.total} ${if (data.total == 1) "profile" else "profiles"}", type.small, Ink.muted) }
-                                items(data.items, { it.id }) { RowCard(g, it, "browse", Modifier.animateItem(fadeInSpec = null)) }
+                                val rule = g.ads.spec?.browse
+                                data.items.forEachIndexed { i, c ->
+                                    item(c.id, "row") { RowCard(g, c, "browse", Modifier.animateItem(fadeInSpec = null)) }
+                                    adAfter(i + 1, data.items.size, rule)?.let { "ad-browse-$it" }?.takeIf(g.ads::shows)?.let { key -> item(key, "ad") { AdCard(g, key) } }
+                                }
                                 if (data.nextOffset != null) item("more") { if (g.moreError) Btn("Could not load more. Try again", Modifier.fillMaxWidth(), Look.Plain) { g.loadMore() } else Bone(Modifier.fillMaxWidth().height(156.dp)) }
                             }
                             b.error != null -> item { Empty(Icons.alert, "Can't load profiles", b.error!!.message, "Try again") { g.reloadBrowse() } }
@@ -81,7 +90,7 @@ fun BrowseScreen(g: AppGraph, bottom: Dp) {
                 }
             }
         }
-        AnimatedVisibility(barShown, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom), enter = slideInVertically(spring(0.9f, 700f)) { it } + fadeIn(), exit = slideOutVertically(tween(160)) { it } + fadeOut()) {
+        AnimatedVisibility(barShown && !adBelow, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom), enter = slideInVertically(spring(0.9f, 700f)) { it } + fadeIn(), exit = slideOutVertically(tween(160)) { it } + fadeOut()) {
             Row(Modifier.padding(bottom = 10.dp).background(Ink.raised, Corner).border(1.dp, Ink.outline, Corner).height(IntrinsicSize.Min)) {
                 BarButton(Icons.filter, if (f.count > 0) "Filter (${f.count})" else "Filter") { overlay.show("Filter") { FilterSheet(g, overlay) } }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Ink.outline))

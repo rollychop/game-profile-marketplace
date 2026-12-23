@@ -6,9 +6,20 @@ import type { Services } from './app.js';
 import { type Node, fill as fillNode, inShare } from './screens.js';
 import type { HomeSection, Settings } from './settings.js';
 
+/** Older versions draw an empty box where an ad goes. */
+const FIRST_WITH_ADS = 7;
+
+/** What this copy of the app needs to show ads, or null for none. */
+export function adsFor(settings: Settings, { channel, version }: Client) {
+  const { enabled, test, unit, personalised, channels, browse } = settings.get('ads');
+  if (!enabled || version < FIRST_WITH_ADS || !(channels as string[]).includes(channel)) return null;
+  const { enabled: inBrowse, ...rule } = browse;
+  return { network: 'admob', test, unit, personalised, browse: inBrowse ? rule : null };
+}
+
 /** Turns the stored layout into sections the app can draw without further calls. */
-export function buildHome(settings: Settings, listings: Listings, events: Events) {
-  const ads = settings.get('general').adsEnabled;
+export function buildHome(settings: Settings, listings: Listings, events: Events, client: Client) {
+  const ads = adsFor(settings, client);
   const fill = (s: HomeSection) => {
     const { enabled: _, ...rest } = s;
     switch (s.type) {
@@ -56,7 +67,7 @@ export function buildConfig(s: Services, install = '', client: Client = { channe
       id, name, ranks, mode,
       filters: fields.filter((f) => f.filter && (f.kind === 'number' || f.kind === 'choice' || f.kind === 'yesno')).map(({ key, label, kind, options }) => ({ key, label, kind, options })),
     })),
-    loginTypes: g.loginTypes, supportUrl: g.supportUrl, handoverHours: g.handoverHours, minAppVersion: min, update, adsEnabled: g.adsEnabled,
+    loginTypes: g.loginTypes, supportUrl: g.supportUrl, handoverHours: g.handoverHours, minAppVersion: min, update, ads: adsFor(s.settings, client),
   };
 }
 

@@ -16,7 +16,7 @@ export async function publicRoutes(app: FastifyInstance, { s }: { s: Services })
   const tight = (max: number) => ({ config: { rateLimit: { max, timeWindow: '1 minute' } } });
 
   app.get('/config', async (r) => buildConfig(s, installOf(r), clientOf(r)));
-  app.get('/home', async () => buildHome(s.settings, s.listings, s.events));
+  app.get('/home', async (r) => buildHome(s.settings, s.listings, s.events, clientOf(r)));
   app.get('/listings', async (r) => s.listings.search(listingQuery.parse(r.query)));
   app.get('/listings/:id', async (r) => s.listings.detail(idParam.parse(r.params).id));
 

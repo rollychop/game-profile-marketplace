@@ -650,6 +650,18 @@ describe('app updates', () => {
     expect(code(await buy(await signIn('u@example.com'), listing()))).toBe('update');
     expect(() => s.settings.set('update', { name: '', notes: '', play: { latest: 1, min: 2 }, direct: { latest: 0, min: 0, file: null, size: 0, sha256: '' } })).toThrow();
   });
+  it('sends ads only to copies that can show them', async () => {
+    const ads = async (as: string) => ({ config: (await config(as)).ads, slots: J(await app.inject({ url: '/v1/home', headers: { 'x-app': as } })).sections.filter((x: any) => x.type === 'ad_slot').length });
+    expect(await ads('play/7')).toEqual({ config: null, slots: 0 });
+    const on = { ...s.settings.get('ads'), enabled: true, channels: ['play' as const] };
+    s.settings.set('ads', on);
+    expect(await ads('play/7')).toEqual({ config: { network: 'admob', test: true, unit: '', personalised: false, browse: { first: 4, every: 8, max: 3 } }, slots: 1 });
+    for (const other of ['play/6', 'direct/7', 'ios/7', '']) expect(await ads(other)).toEqual({ config: null, slots: 0 });
+    s.settings.set('ads', { ...on, browse: { ...on.browse, enabled: false } });
+    expect((await ads('play/7')).config.browse).toBeNull();
+    expect(() => s.settings.set('ads', { ...on, test: false })).toThrow(/ad unit/);
+    expect(() => s.settings.set('ads', { ...on, unit: 'ca-app-pub-1~2' })).toThrow();
+  });
   it('refuses files that are not our app', () => {
     for (const junk of [Buffer.from('hello'), Buffer.alloc(5000), Buffer.from('PK\x05\x06'.padEnd(40, '\0'), 'latin1')]) expect(() => readApk(junk)).toThrow(/not an Android app/);
   });

@@ -10,6 +10,11 @@ val signing = Properties().apply { rootProject.file("keystore.properties").takeI
 // ./gradlew :androidApp:assembleDirectRelease -PapiUrl=https://api.example.com
 // ./gradlew :androidApp:bundlePlayRelease -PapiUrl=https://api.example.com
 val apiUrl = providers.gradleProperty("apiUrl").getOrElse("")
+// The ad account's app number, from AdMob. Without it the app has the network's sample number and can only show test ads.
+// ./gradlew :androidApp:bundlePlayRelease -PadmobAppId=ca-app-pub-…~…
+val sampleAds = "ca-app-pub-3940256099942544~3347511713"
+val admobAppId = providers.gradleProperty("admobAppId").getOrElse(sampleAds)
+require(Regex("ca-app-pub-\\d{16}~\\d{10}").matches(admobAppId)) { "admobAppId must look like ca-app-pub-1234567890123456~1234567890" }
 require(apiUrl.isEmpty() || apiUrl.startsWith("https://")) { "apiUrl must start with https://" }
 
 android {
@@ -19,11 +24,14 @@ android {
         applicationId = "com.rollychop.profiles"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
+        buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
+        buildConfigField("boolean", "SAMPLE_ADS", "${admobAppId == sampleAds}")
+        manifestPlaceholders["admobAppId"] = admobAppId
         // Test builds may talk to a laptop on the same Wi-Fi. Builds with a fixed server only use https.
-        manifestPlaceholders["cleartext"] = apiUrl.isEmpty().toString()
+        manifestPlaceholders["network"] = if (apiUrl.isEmpty()) "@xml/network_test" else "@xml/network"
     }
     buildFeatures { buildConfig = true; compose = true }
     signingConfigs {
@@ -56,6 +64,14 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.compose.ui)
     implementation(libs.coroutines.core)
+    implementation(libs.ads.google)
+    implementation(libs.ads.meta)
     "playImplementation"(libs.play.billing)
     "playImplementation"(libs.play.update)
+}
+
+// The Meta bridge still names Google's older ad library. Both together do not build.
+configurations.configureEach {
+    exclude(group = "com.google.android.gms", module = "play-services-ads")
+    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
 }

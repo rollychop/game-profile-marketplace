@@ -3,7 +3,7 @@ Errors: `{error, message, ...}`; `message` is ready to show. Auth: `Authorizatio
 
 | Call | Notes |
 |---|---|
-| GET /config | appName, tabs, theme, screens, games (mode, ranks, filters), loginTypes, supportUrl, minAppVersion, update `{version,name,notes,url?,size?,sha256?}` or null, adsEnabled. Send `x-install` with a random id |
+| GET /config | appName, tabs, theme, screens, games (mode, ranks, filters), loginTypes, supportUrl, minAppVersion, update `{version,name,notes,url?,size?,sha256?}` or null, ads `{network,test,unit,personalised,browse:{first,every,max}?}` or null. Send `x-install` with a random id |
 | GET /home | `{sections:[{id,type,...}]}`; skip unknown types |
 | GET /listings | game, minPrice, maxPrice, minLevel, rank=a,b, login=a,b, q, ids, hideSold, f=key:value,… (game fields), sort, limit, offset → `{items,total,nextOffset}` |
 | GET /listings/:id | card plus description, images, facts, groups, ownership, similar. `forSale` false means showcase, or a hidden game |

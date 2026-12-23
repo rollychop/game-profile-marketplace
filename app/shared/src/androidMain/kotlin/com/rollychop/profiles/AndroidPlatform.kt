@@ -18,6 +18,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import com.rollychop.profiles.data.AdSource
 import com.rollychop.profiles.data.Disk
 import com.rollychop.profiles.data.Store
 import com.rollychop.profiles.data.Updater
@@ -31,6 +32,7 @@ class AndroidPlatform(private val context: Context, override val apiUrl: String,
     override var channel = "direct"
     override var store: Store? = null
     override var updater: Updater? = null
+    override var ads: AdSource? = null
 
     override fun read(key: String): String? = prefs.getString(key, null)
     override fun write(key: String, value: String?) = prefs.edit().putString(key, value).apply()

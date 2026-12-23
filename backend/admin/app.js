@@ -4,7 +4,7 @@ import { games, look, screens, tournaments } from './more.js';
 const root = document.getElementById('app');
 let meta, turn = 0;
 
-const PAGES = { home: ['Overview', overview], listings: ['Profiles', listings], orders: ['Orders', orders], games: ['Games', games], events: ['Tournaments', tournaments], layout: ['App home', layout], look: ['Look', look], screens: ['Screens', screens], payments: ['Payments', payments], notify: ['Notifications', notify], updates: ['App updates', updates], settings: ['Settings', general] };
+const PAGES = { home: ['Overview', overview], listings: ['Profiles', listings], orders: ['Orders', orders], games: ['Games', games], events: ['Tournaments', tournaments], layout: ['App home', layout], look: ['Look', look], screens: ['Screens', screens], payments: ['Payments', payments], notify: ['Notifications', notify], ads: ['Ads', ads], updates: ['App updates', updates], settings: ['Settings', general] };
 const STATUS = {
   reserved: ['Waiting for payment', 'wait'], submitted: ['Check payment', 'wait'], paid: ['Send login', 'wait'], ready: ['Login sent', 'ok'], completed: ['Completed', 'ok'],
   disputed: ['Problem reported', 'bad'], expired: ['Expired', ''], cancelled: ['Cancelled', ''], refund_due: ['Refund to send', 'bad'], refunded: ['Refunded', ''],
@@ -359,9 +359,28 @@ async function general() {
       field('Bottom bar', h('div', { className: 'row' }, ['events', 'saved', 'orders'].map((t) => check({ events: 'Tournaments', saved: 'Saved', orders: 'Orders' }[t], v.tabs.includes(t), (e) => { v.tabs = ['home', 'browse', ...['events', 'saved', 'orders'].filter((x) => (x === t ? e.target.checked : v.tabs.includes(x)))]; }))), 'Home and Browse are always there.'),
       field('Support link', h('input', { type: 'url', placeholder: 'https://wa.me/91…', value: v.supportUrl, oninput: (e) => (v.supportUrl = e.target.value.trim()) }), 'Opens from Help in the app.'),
       n('handoverHours', 'Hours to send a login after payment', 'Buyers see this promise at checkout.', 168),
-      field('Login types', h('textarea', { required: true, value: v.loginTypes.join('\n'), oninput: (e) => (v.loginTypes = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }), 'One per line'),
-      check('Show ad spaces', v.adsEnabled, (e) => (v.adsEnabled = e.target.checked))),
+      field('Login types', h('textarea', { required: true, value: v.loginTypes.join('\n'), oninput: (e) => (v.loginTypes = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }), 'One per line')),
     h('div', { className: 'bar' }, h('button', { className: 'go' }, 'Save settings')));
+}
+
+async function ads() {
+  const { value: v } = await api('GET', '/settings/ads');
+  const whole = (o, k, label, min, max, hint) => field(label, h('input', { type: 'number', min, max, required: true, value: o[k], oninput: (e) => (o[k] = Math.round(Number(e.target.value))) }), hint);
+  const real = h('p', { className: 'err', hidden: v.test }, 'Never tap your own real ads. The ad network closes accounts for it.');
+  return h('form', { onsubmit: act(async () => { await api('PUT', '/settings/ads', { value: v }); toast('Ads saved'); }) },
+    h('div', { className: 'top' }, h('h1', {}, 'Ads')),
+    h('p', { className: 'muted' }, 'Ads appear only on the home page and in the browse list. They are never shown beside a buy button or during payment, orders and sign-in. Needs app version 7 or newer.'),
+    h('div', { className: 'card stack' },
+      check('Show ads', v.enabled, (e) => (v.enabled = e.target.checked)),
+      h('div', { className: 'row' }, h('span', { className: 'muted small' }, 'Show them in'), ['play', 'direct'].map((k) => check(COPIES[k], v.channels.includes(k), (e) => { v.channels = ['play', 'direct'].filter((x) => (x === k ? e.target.checked : v.channels.includes(x))); }))),
+      check('Use test ads. They pay nothing and are safe to tap.', v.test, (e) => { v.test = e.target.checked; real.hidden = v.test; }), real,
+      field('Ad unit', h('input', { placeholder: 'ca-app-pub-…/…', value: v.unit, oninput: (e) => (v.unit = e.target.value.trim()) }), 'A native ad unit from AdMob. Other networks, such as Meta, join its auction in AdMob itself.'),
+      check('Allow personalised ads. They usually pay more. Leave this off until the legal questions about players under 18 are answered.', v.personalised, (e) => (v.personalised = e.target.checked))),
+    h('div', { className: 'card stack' }, h('h2', {}, 'In the browse list'),
+      check('Show ads between profiles', v.browse.enabled, (e) => (v.browse.enabled = e.target.checked)),
+      h('div', { className: 'row' }, whole(v.browse, 'first', 'First ad after profile', 3, 20), whole(v.browse, 'every', 'Then after every', 6, 40, 'profiles'), whole(v.browse, 'max', 'At most', 1, 8, 'ads in the list'))),
+    h('p', { className: 'muted' }, 'To move or remove the ad on the home page, open App home.'),
+    h('div', { className: 'bar' }, h('button', { className: 'go' }, 'Save ads')));
 }
 
 async function updates() {

@@ -33,5 +33,5 @@ Home, Browse, Saved, Orders. Bell and settings in the Home header. Bar hidden on
 - **Order**: receipt stub, timeline, next action, reveal login, works / report a problem.
 - **Orders, Saved, Notifications, Settings**: each has loading, empty, offline and error states.
 
-## Ads (off until the end)
+## Ads (see `ADS.md`)
 Slots come from the server. Fixed height reserved, labelled "Ad", never next to a buy button, never on detail's sticky area, checkout, orders or sign-in. No interstitial on open or back. Collapsed when off.

@@ -34,8 +34,15 @@ data class AppConfig(
     val minAppVersion: Int = 1,
     /** The newest version for this copy of the app, or null when nothing is published. */
     val update: AppUpdate? = null,
-    val adsEnabled: Boolean = false,
+    /** Null means no ads. */
+    val ads: AdSpec? = null,
 )
+
+/** How this copy of the app shows ads. [test] asks for the network's own sample ads. */
+@Serializable
+data class AdSpec(val network: String = "", val test: Boolean = true, val unit: String = "", val personalised: Boolean = false, val browse: Browse? = null) {
+    @Serializable data class Browse(val first: Int = 4, val every: Int = 8, val max: Int = 3)
+}
 
 /** [url], [size] and [sha256] are only there for copies that install from a file. */
 @Serializable data class AppUpdate(val version: Int, val name: String = "", val notes: String = "", val url: String = "", val size: Long = 0, val sha256: String = "")

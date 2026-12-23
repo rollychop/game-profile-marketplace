@@ -184,7 +184,7 @@ class AppGraph(
     fun reached(yes: Boolean) {
         if (offline != yes) return
         offline = !yes
-        if (yes) { back = now(); refreshed++; refreshAll() } else listen()
+        if (yes) { back = now(); refreshed++; ads.online(); refreshAll() } else listen()
     }
     /** Goes up when the server can be reached again, so an open screen loads itself again. */
     var refreshed by mutableStateOf(0)
@@ -206,8 +206,11 @@ class AppGraph(
         }
     }
 
+    val ads = AdBoard(platform.ads, { offline }, { stack.isEmpty() && (tab == Tab.Home || tab == Tab.Browse) && platform.visible.value })
+
     init {
         Ink.use(config.theme)
+        ads.use(config.ads)
         cache.get<Home>("home")?.let { home.data = it.value; home.at = it.at }
         // The demo forgets its orders when the app closes, so saved ones would be ghosts.
         if (api is DemoApi) cache.wipe("me-")
@@ -225,7 +228,7 @@ class AppGraph(
     private fun loadConfig() {
         val from = api
         scope.launch {
-            runCatching { from.config() }.onSuccess { if (from === api) { config = it; cache.put("config", it); Ink.use(it.theme); if (tab !in tabs) tab = Tab.Home } }
+            runCatching { from.config() }.onSuccess { if (from === api) { config = it; cache.put("config", it); Ink.use(it.theme); ads.use(it.ads, open = home.data != null); if (tab !in tabs) tab = Tab.Home } }
         }
     }
     fun loadHome() = load(home, "home") { api.home() }

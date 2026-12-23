@@ -4,7 +4,7 @@ Monorepo. Read `docs/HANDOFF.md` first, then only the doc you need. Never re-rea
 
 - `backend/` Node 22 + TypeScript + Fastify + SQLite. API under `/v1`, CMS at `/admin`.
 - `app/` Kotlin Multiplatform + Compose Multiplatform. Android now, iOS source kept compiling later.
-- `docs/DESIGN.md` design system and screens. `docs/API.md` contract. `docs/PLAY.md` Google Play and app updates. `docs/TODO.md` status.
+- `docs/DESIGN.md` design system and screens. `docs/API.md` contract. `docs/PLAY.md` Google Play and app updates. `docs/ADS.md` ads. `docs/TODO.md` status.
 
 Rules
 - No Material components or theme in the app. Use Compose Foundation plus our own `ui/kit`.

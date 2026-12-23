@@ -19,8 +19,8 @@ const screens = s.settings.get('screens');
 s.settings.set('screens', { ...screens, listing: { ...screens.listing!, enabled: true, share: 100 } });
 const pages = Object.keys(screens).filter((k) => k !== 'listing');
 const bundle = {
-  config: { ...buildConfig(s), minAppVersion: 1, update: null, adsEnabled: false },
-  home: buildHome(s.settings, s.listings, s.events),
+  config: { ...buildConfig(s), minAppVersion: 1, update: null, ads: null },
+  home: buildHome(s.settings, s.listings, s.events, { channel: 'direct', version: 1 }),
   listings: items.map((i) => s.listings.detail(i.id)),
   events: s.events.list().map((e) => s.events.get(e.id)),
   screens: { ...Object.fromEntries(pages.map((k) => [k, buildScreen(s, k)])), ...Object.fromEntries(items.map((i) => [`listing:${i.id}`, buildScreen(s, 'listing', i.id)])) },

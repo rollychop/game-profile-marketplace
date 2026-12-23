@@ -1,6 +1,7 @@
 package com.rollychop.profiles
 
 import androidx.compose.runtime.Composable
+import com.rollychop.profiles.data.AdSource
 import com.rollychop.profiles.data.Disk
 import com.rollychop.profiles.data.Store
 import com.rollychop.profiles.data.Updater
@@ -22,6 +23,7 @@ class TestPlatform(override val disk: TestDisk = TestDisk(), private val map: Mu
     override var channel = "direct"
     override var store: Store? = null
     override var updater: Updater? = null
+    override var ads: AdSource? = null
     override fun read(key: String) = map[key]
     override fun write(key: String, value: String?) { if (value == null) map.remove(key) else map[key] = value }
     override val online = MutableStateFlow(true)
