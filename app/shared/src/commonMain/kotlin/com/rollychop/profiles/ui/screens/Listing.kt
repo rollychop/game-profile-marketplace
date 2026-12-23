@@ -227,7 +227,7 @@ private fun BuyBar(g: AppGraph, c: Card, modifier: Modifier) {
     val button: @Composable (Modifier) -> Unit = { m ->
         when {
             !sale -> Btn("Compare", m, Look.Plain) { g.openLink(Link("browse", game = c.game, sort = "price_desc")) }
-            mine != null -> Btn("Continue payment", m) { g.open(Route.Pay(mine.id)) }
+            mine != null -> Btn(if (mine.paying || mine.id in g.claims) "See payment" else "Continue payment", m) { g.open(Route.Pay(mine.id)) }
             c.sold -> Btn("See others", m, Look.Plain) { g.openLink(Link("browse", game = c.game)) }
             c.reserved -> Btn("On hold", m, enabled = false) {}
             g.offline -> Btn("Needs internet", m, enabled = false) {}

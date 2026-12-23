@@ -106,7 +106,8 @@ class FileUpdater(private val context: Context, private val version: Int, privat
             }
             step.value = UpdateStep.Ready
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
-            screen.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            // In a task of its own: Android closes ours while it installs, and would take its "Open" page along.
+            screen.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
             step.value = UpdateStep.Failed("This phone can't open the installer.")
         }

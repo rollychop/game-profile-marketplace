@@ -8,7 +8,7 @@
 - [x] Emulator round 1: 7 bugs, fixed (scroll place, status and navigation bars, first list, tabs, focus)
 - [x] Emulator round 2: 8 app findings, mostly offline payment, fixed. Backend find fixed: "Back to the app" on the test gateway page is amber
 - [x] Emulator round 3 on 0.4.0: all fixes hold; grey picture offline fixed in 0.5.0
-- [x] Google Play Billing with a test mode, accepted payment modes in the CMS, app updates for both copies
+- [x] Google Play Billing with a test mode, accepted payment modes in the CMS, app updates for both copies; reviewed twice, update and test payments tried on an emulator
 - [ ] Play Console setup by the owner (`PLAY.md`), then real test purchases and a real Play update
 - [ ] Back gesture, smoothness and newer Android, on a real phone (the emulator could not run them)
 - [ ] Legal: publisher permission per game, tournaments, payments, terms, privacy

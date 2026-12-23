@@ -121,6 +121,12 @@ abstract class Screens {
         s.ui { g.scope.launch { g.claim(com.rollychop.profiles.data.Bought(o.id, "test:later:${o.id}:${p.accountId}:${p.productId}:1")) } }
         s.until("the slow payment") { runBlocking { s.api.order(o.id) }.paying }; s.shot("$tag-5-waiting")
         s.ui { g.stack.clear(); g.open(Route.OrderPage(o.id)) }; s.shot("$tag-6-order-waiting")
+        s.ui { g.replace(Route.Listing(card.id, "browse")) }; s.shot("$tag-6b-listing-waiting")
+        s.api.step = 300; s.until("the money") { runBlocking { s.api.order(o.id) }.status != "reserved" }
+        val next = runBlocking { s.api.listings(Filters(game = "squad"), 0, 9).items.first { it.status == "available" } }
+        val bad = runBlocking { s.api.createOrder(next.id, next.price) }
+        s.ui { g.replace(Route.Pay(bad.id)) }; s.play(800)
+        s.ui { g.scope.launch { g.claim(com.rollychop.profiles.data.Bought(bad.id, "test:fail:${bad.id}:a:b:2")) } }; s.shot("$tag-6c-failed")
         s.ui { g.replace(Route.Settings) }; s.shot("$tag-7-settings")
         s.ui { s.api.update = 2; g.stack.clear(); g.refreshAll() }; s.until("the update page") { g.updateGate != null }; s.shot("$tag-8-update-needed")
         s.ui { s.scene.close() }

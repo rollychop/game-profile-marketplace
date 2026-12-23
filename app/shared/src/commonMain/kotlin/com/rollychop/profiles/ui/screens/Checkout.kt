@@ -93,9 +93,9 @@ fun Receipt(c: Card, amount: Int, code: String?, torn: Boolean = false, onClick:
             Photo(c.thumb, null, Modifier.size(96.dp, 72.dp).clip(Corner))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("${c.code}  ${c.gameName}", type.label, Ink.muted, lines = 1); Text(c.title, type.strong, lines = 2); Text(c.stats.joinToString(", ") { "${it.label.lowercase().replaceFirstChar(Char::uppercase)} ${it.value}" }, type.small, Ink.muted, lines = 1) }
         }
-        Row(Modifier.fillMaxWidth().graphicsLayer { translationY = fall.value * 10.dp.toPx(); rotationZ = fall.value * -1.2f }.background(if (torn) Ink.checked else Ink.surface, stub).then(if (torn) Modifier else Modifier.perforation()).heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().graphicsLayer { translationY = fall.value * 10.dp.toPx(); rotationZ = fall.value * -1.2f }.background(if (torn) Ink.checked else Ink.surface, stub).then(if (torn) Modifier else Modifier.perforation()).heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             val on = if (torn) Ink.onAccent else Ink.text
-            Text(if (torn) "Paid" else code ?: "Total", type.strong, on); Text(rupees(amount), type.price, if (torn) on else Ink.accent)
+            Text(if (torn) "Paid" else code ?: "Total", type.strong, on, Modifier.weight(1f)); Text(rupees(amount), type.price, if (torn) on else Ink.accent)
         }
         if (torn) Spacer(Modifier.height(12.dp))
     }
@@ -138,6 +138,7 @@ fun PayScreen(g: AppGraph, id: String) {
             if (load.error == null && waiting == null) { Bone(Modifier.padding(Gutter).fillMaxWidth().height(300.dp)); return@Column }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
                 if (waiting != null) UtrWaiting(g, waiting)
+                if (listed?.paying == true || id in g.claims) StoreWaiting()
                 if (listed != null) Receipt(listed.listing, listed.amount, listed.code)
                 if (load.error != null && (waiting == null || !load.error!!.offline)) Panel { Mark("Can't load the payment", Icons.alert, Ink.pending); Text(load.error!!.message, type.small, Ink.muted) }
                 if (waiting == null && listed?.canSubmitUtr == true) Panel(gap = 14.dp) { Text("Already sent the money?", type.strong); UtrForm(2, utr) { g.sendUtr(id, it) } }
@@ -146,14 +147,16 @@ fun PayScreen(g: AppGraph, id: String) {
             return@Column
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter), Arrangement.spacedBy(16.dp)) {
+            val paying = o.paying || id in g.claims || answer?.paying == true
             val left = o.expiresIn?.let { it - (time - load.at) } ?: ((o.expiresAt ?: 0) - time)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Column { Text("Held for you", type.label, Ink.muted); Text(countdown(left), type.title, if (left < 120_000) Ink.pending else Ink.text) }
+                // A countdown would only worry someone whose payment is already on its way.
+                if (paying) Text("Held for you", type.strong)
+                else Column { Text("Held for you", type.label, Ink.muted); Text(countdown(left), type.title, if (left < 120_000) Ink.pending else Ink.text) }
                 Column(horizontalAlignment = Alignment.End) { Text(o.code, type.label, Ink.muted); Text(rupees(o.amount), type.title, Ink.accent) }
             }
             if (o.note.isNotEmpty()) Panel { Mark("Please check", Icons.alert, Ink.pending); Text(o.note, type.small) }
             if (waiting != null) UtrWaiting(g, waiting)
-            val paying = o.paying || id in g.claims || answer?.paying == true
             if (paying) StoreWaiting()
             when (val p = o.payment.takeIf { left > 0 }) {
                 is PayAction.Play -> if (!paying) StorePay(g, p, o.events.lastOrNull()?.takeIf { it.status == "payment_failed" }?.note)
