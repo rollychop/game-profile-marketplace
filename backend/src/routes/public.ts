@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { clientOf } from '../client.js';
 import type { Services } from '../app.js';
 import { ApiError } from '../errors.js';
 import { buildConfig, buildHome, buildScreen } from '../home.js';
@@ -14,7 +15,7 @@ export async function publicRoutes(app: FastifyInstance, { s }: { s: Services })
   const installOf = (r: FastifyRequest) => String(r.headers['x-install'] ?? r.ip).slice(0, 64);
   const tight = (max: number) => ({ config: { rateLimit: { max, timeWindow: '1 minute' } } });
 
-  app.get('/config', async (r) => buildConfig(s, installOf(r)));
+  app.get('/config', async (r) => buildConfig(s, installOf(r), clientOf(r)));
   app.get('/home', async () => buildHome(s.settings, s.listings, s.events));
   app.get('/listings', async (r) => s.listings.search(listingQuery.parse(r.query)));
   app.get('/listings/:id', async (r) => s.listings.detail(idParam.parse(r.params).id));
@@ -59,9 +60,18 @@ export async function publicRoutes(app: FastifyInstance, { s }: { s: Services })
     const id = user(r);
     const b = z.object({ listingId: z.number().int().positive(), expectedPrice: z.number().int().positive(), acceptedRisk: z.boolean() }).parse(r.body);
     if (!b.acceptedRisk) throw new ApiError(400, 'risk', 'Please confirm that you understand the risk first.');
-    return s.orders.create(id, b);
+    const client = clientOf(r);
+    if (client.version < buildConfig(s, '', client).minAppVersion) throw new ApiError(409, 'update', 'Please update the app before you buy.');
+    return s.orders.create(id, b, client.channel);
   });
   app.post('/orders/:id/utr', tight(10), async (r) => s.orders.submitUtr(orderParam.parse(r.params).id, user(r), z.object({ utr: z.string().max(40) }).parse(r.body).utr.trim()));
+  /** The phone passes on what Google gave it. Someone else may be signed in by now, and then only the money is handled. */
+  app.post('/orders/:id/play', tight(30), async (r) => {
+    const me = user(r);
+    const { id } = orderParam.parse(r.params);
+    await s.desk.claim(id, z.object({ token: z.string().min(10).max(2000) }).parse(r.body).token);
+    return s.orders.isMine(id, me) ? s.orders.get(id, me) : { ok: true };
+  });
   app.post('/orders/:id/cancel', async (r) => s.orders.cancel(orderParam.parse(r.params).id, user(r)));
   app.post('/orders/:id/reveal', tight(10), async (r, reply) => {
     reply.header('cache-control', 'no-store');

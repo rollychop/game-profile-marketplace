@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { DB } from './db.js';
 import { names } from './catalog.js';
+import { CHANNELS } from './client.js';
 import { MAX_ID, money } from './limits.js';
 import { DEFAULT_SCREENS, action, screens, tree } from './screens.js';
 import { PRESETS, theme } from './theme.js';
@@ -34,15 +35,29 @@ export const homeSection = z.discriminatedUnion('type', [
 ]);
 export type HomeSection = z.infer<typeof homeSection>;
 
+/** 0 means nothing published yet. */
+const version = z.number().int().min(0).max(MAX_ID);
 const channels = z.object({ push: z.boolean(), email: z.boolean(), sms: z.boolean(), whatsapp: z.boolean() });
 
 export const schemas = {
   home: z.array(homeSection).max(30).refine((s) => new Set(s.map((x) => x.id)).size === s.length, 'Section ids must be unique'),
   payments: z.object({
     experiment: z.string().min(1).max(40),
-    providers: z.record(z.string(), z.object({ enabled: z.boolean(), weight: z.number().int().min(0).max(100) })),
+    providers: z.record(z.string(), z.object({
+      enabled: z.boolean(), weight: z.number().int().min(0).max(100),
+      /** Copies of the app that accept it, and for which prices. Left out: the provider's own rule, any price. */
+      channels: z.array(z.enum(CHANNELS)).optional(), min: money.nullish(), max: money.nullish(),
+    }).refine((p) => !p.min || !p.max || p.min <= p.max, 'The lowest price is above the highest')),
     upi: z.object({ payeeName: z.string().max(60), vpa: z.string().regex(/^[\w.\-]{2,}@[A-Za-z][\w.\-]+$/, 'Not a UPI ID').or(z.literal('')), reviewHours: z.number().int().min(1).max(72) }),
+    /** Google keeps the prices. Each one here must exist in Play Console as a one-time product called prefix + price. */
+    play: z.object({ prefix: z.string().regex(/^[a-z0-9][a-z0-9_.]{0,30}$/, 'Use small letters, numbers, _ and .'), prices: z.array(money).max(1000), testPurchases: z.boolean() }).default({ prefix: 'profile_', prices: [], testPurchases: false }),
   }),
+  /** The newest version for each copy of the app. Below `min` the app asks for the update before anything else. */
+  update: z.object({
+    name: z.string().trim().max(20), notes: z.string().trim().max(600),
+    play: z.object({ latest: version, min: version }),
+    direct: z.object({ latest: version, min: version, file: z.string().regex(/^app-\d+-[0-9a-f]{12}\.apk$/).nullable(), size: z.number().int().min(0), sha256: z.string().regex(/^[0-9a-f]{64}$/).or(z.literal('')) }),
+  }).refine((u) => u.play.min <= u.play.latest && u.direct.min <= u.direct.latest, 'The oldest version allowed cannot be newer than the latest one').refine((u) => u.direct.latest === 0 || !!u.direct.file, 'Upload the app file first'),
   notifications: z.record(z.string(), channels),
   theme,
   screens,
@@ -52,7 +67,6 @@ export const schemas = {
     tabs: z.array(z.enum(['home', 'browse', 'events', 'saved', 'orders'])).min(2).max(5).refine((t) => t[0] === 'home' && t.includes('browse') && new Set(t).size === t.length, 'Start with home, keep browse, and use each tab once'),
     supportUrl: z.url({ protocol: /^https$/ }).or(z.literal('')),
     handoverHours: z.number().int().min(1).max(168),
-    minAppVersion: z.number().int().min(1).max(MAX_ID),
     adsEnabled: z.boolean(),
     loginTypes: names(30).refine((a) => a.length > 0, 'Add at least one'),
   }),
@@ -74,9 +88,11 @@ const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
   ],
   payments: {
     experiment: 'checkout-1',
-    providers: { fake: { enabled: true, weight: 50 }, upi_manual: { enabled: true, weight: 50 } },
+    providers: { fake: { enabled: true, weight: 50 }, upi_manual: { enabled: true, weight: 50 }, play: { enabled: true, weight: 50 } },
     upi: { payeeName: '', vpa: '', reviewHours: 2 },
+    play: { prefix: 'profile_', prices: [], testPurchases: false },
   },
+  update: { name: '', notes: '', play: { latest: 0, min: 0 }, direct: { latest: 0, min: 0, file: null, size: 0, sha256: '' } },
   notifications: Object.fromEntries(
     ['otp', 'payment_submitted', 'payment_rejected', 'order_paid', 'order_ready', 'order_completed', 'order_cancelled', 'refund_due', 'refunded', 'dispute_opened', 'event_joined', 'event_changed', 'broadcast'].map(
       (t) => [t, { push: t !== 'otp', email: !['payment_submitted', 'event_joined', 'event_changed', 'broadcast'].includes(t), sms: t === 'otp', whatsapp: ['order_paid', 'order_ready'].includes(t) }],
@@ -84,7 +100,7 @@ const DEFAULTS: { [K in SettingKey]: Setting<K> } = {
   ),
   theme: PRESETS.Night!,
   screens: DEFAULT_SCREENS,
-  general: { appName: 'Game Profiles', tabs: ['home', 'browse', 'events', 'saved', 'orders'], supportUrl: '', handoverHours: 12, minAppVersion: 1, adsEnabled: false, loginTypes: ['Email', 'Phone', 'Social account', 'Console account', 'Game ID'] },
+  general: { appName: 'Game Profiles', tabs: ['home', 'browse', 'events', 'saved', 'orders'], supportUrl: '', handoverHours: 12, adsEnabled: false, loginTypes: ['Email', 'Phone', 'Social account', 'Console account', 'Game ID'] },
 };
 
 export class Settings {
@@ -94,7 +110,7 @@ export class Settings {
     if (!row) return DEFAULTS[key];
     const saved = JSON.parse(row.value) as Setting<K>;
     // Settings saved before a new option existed get its default.
-    return key === 'general' || key === 'notifications' ? { ...DEFAULTS[key], ...saved } : saved;
+    return key === 'general' || key === 'notifications' || key === 'payments' ? { ...DEFAULTS[key], ...saved } : saved;
   }
   set<K extends SettingKey>(key: K, value: unknown): Setting<K> {
     const parsed = schemas[key].parse(value) as Setting<K>;

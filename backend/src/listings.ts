@@ -144,6 +144,10 @@ export class Listings {
     return r;
   }
 
+  /** Every price on sale now, lowest first. */
+  salePrices(): number[] {
+    return (this.db.prepare("SELECT DISTINCT l.price FROM listings l JOIN games g ON g.id = l.game WHERE l.status = 'live' AND g.mode = 'sale' AND g.active = 1 ORDER BY l.price").all() as { price: number }[]).map((r) => r.price);
+  }
   cardById(id: number) { return this.card(this.row(id)); }
 
   detail(id: number) {

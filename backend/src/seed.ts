@@ -80,6 +80,6 @@ for (const e of [
   { title: 'Lagoon cup', game: 'island', startsAt: at - 48 * hour, slots: 32, format: 'Duos', prize: 'Winner badge', status: 'done', results: [{ player: 'Kite', score: '42' }, { player: 'Marigold', score: '39' }, { player: 'Otter', score: '31' }] },
 ]) s.events.save(eventInput.parse({ rules: 'Free to enter. Be ready 15 minutes before the start. One entry per person.', ...e }));
 const pay = s.settings.get('payments');
-s.settings.set('payments', { ...pay, upi: { ...pay.upi, payeeName: 'Test Payee', vpa: 'test@example' } });
+s.settings.set('payments', { ...pay, play: { ...pay.play, prices: s.listings.salePrices() }, upi: { ...pay.upi, payeeName: 'Test Payee', vpa: 'test@example' } });
 console.log(`Added ${n} listings.`);
 s.db.close();

@@ -4,7 +4,7 @@ import { games, look, screens, tournaments } from './more.js';
 const root = document.getElementById('app');
 let meta, turn = 0;
 
-const PAGES = { home: ['Overview', overview], listings: ['Profiles', listings], orders: ['Orders', orders], games: ['Games', games], events: ['Tournaments', tournaments], layout: ['App home', layout], look: ['Look', look], screens: ['Screens', screens], payments: ['Payments', payments], notify: ['Notifications', notify], settings: ['Settings', general] };
+const PAGES = { home: ['Overview', overview], listings: ['Profiles', listings], orders: ['Orders', orders], games: ['Games', games], events: ['Tournaments', tournaments], layout: ['App home', layout], look: ['Look', look], screens: ['Screens', screens], payments: ['Payments', payments], notify: ['Notifications', notify], updates: ['App updates', updates], settings: ['Settings', general] };
 const STATUS = {
   reserved: ['Waiting for payment', 'wait'], submitted: ['Check payment', 'wait'], paid: ['Send login', 'wait'], ready: ['Login sent', 'ok'], completed: ['Completed', 'ok'],
   disputed: ['Problem reported', 'bad'], expired: ['Expired', ''], cancelled: ['Cancelled', ''], refund_due: ['Refund to send', 'bad'], refunded: ['Refunded', ''],
@@ -178,9 +178,10 @@ async function orders(status = '') {
     const n = h('input', { type: 'number', min: 1, step: 1, required: true, value: o.amount });
     return { body: h('div', { className: 'stack' }, h('p', {}, text), field('Amount received (₹)', n, `The order is ${rupees(o.amount)}. Any other amount starts a refund.`)), value: () => Number(n.value) };
   }, 'Yes, I can see it');
+  const byStore = (o) => meta.providers.find((p) => p.id === o.provider)?.kind === 'store';
   const buttons = (o) => {
     const b = [];
-    if (['expired', 'cancelled'].includes(o.status)) b.push(h('button', { onclick: act(async () => {
+    if (['expired', 'cancelled'].includes(o.status) && !byStore(o)) b.push(h('button', { onclick: act(async () => {
       const received = await askReceived(o, 'Use this only if the money really arrived after the order ended.');
       if (received) { await api('POST', `/orders/${o.id}/record-payment`, { received }); done('Payment recorded'); }
     }) }, 'Payment arrived anyway'));
@@ -203,7 +204,7 @@ async function orders(status = '') {
       const r = await ask('Refund this order', () => { const t = h('textarea', { required: true, minLength: 3, maxLength: 300 }), again = h('input', { type: 'checkbox' }); return { body: h('div', { className: 'stack' }, field('Reason the buyer will see', t), h('label', { className: 'check' }, again, 'Put the profile back on sale')), value: () => ({ reason: t.value, relist: again.checked }) }; }, 'Start refund', true);
       if (r) { await api('POST', `/orders/${o.id}/refund`, r); done('Refund started'); }
     }) }, 'Refund'));
-    if (o.status === 'refund_due') b.push(h('button', { className: 'go', onclick: act(async () => { if (await ask('Have you sent the money back?', () => ({ body: h('p', {}, `${rupees(o.received ?? o.amount)} to ${o.buyer}.`), value: () => true }), 'Yes, sent')) { await api('POST', `/orders/${o.id}/refunded`); done('Marked as refunded'); } }) }, 'Mark refund sent'));
+    if (o.status === 'refund_due' && (o.store?.task !== 'refund' || o.store.stuck)) b.push(h('button', { className: 'go', onclick: act(async () => { if (await ask('Have you sent the money back?', () => ({ body: h('p', {}, `${rupees(o.received ?? o.amount)} to ${o.buyer}.`), value: () => true }), 'Yes, sent')) { await api('POST', `/orders/${o.id}/refunded`); done('Marked as refunded'); } }) }, 'Mark refund sent'));
     return b;
   };
 
@@ -217,7 +218,11 @@ async function orders(status = '') {
       o.utr && h('p', {}, 'UTR ', h('code', {}, o.utr), o.utrReused && h('span', { className: 'err' }, '  This UTR was used on another order.')),
       o.status === 'submitted' && !o.canSell && h('p', { className: 'err' }, 'This profile was sold or is no longer for sale. Approving starts a refund.'),
       o.note && h('p', {}, o.note),
-      o.status === 'refund_due' && h('p', {}, h('b', {}, `Send back ${rupees(o.received ?? o.amount)}`)),
+      o.store && h('p', { className: 'muted small' }, o.store.test ? 'Test purchase, no money moved. ' : '', o.store.orderId && ['Google order ', h('code', {}, o.store.orderId)]),
+      o.store?.task === 'check' && h('p', {}, 'Google Play is still waiting for the money.'),
+      o.store?.task === 'consume' && h('p', { className: o.store.stuck ? 'err' : '' }, o.store.stuck ? 'Google Play has not taken our confirmation. Do not send the login. After three days Google returns the money.' : 'Confirming with Google Play. You can send the login in a minute.'),
+      o.store?.task === 'refund' && h('p', { className: o.store.stuck ? 'err' : '' }, o.store.stuck ? 'The refund through Google Play keeps failing. Refund it in Play Console, then mark it here.' : 'Google Play is sending the money back. Nothing to do.'),
+      o.status === 'refund_due' && o.store?.task !== 'refund' && h('p', {}, h('b', {}, `Send back ${rupees(o.received ?? o.amount)}`)),
       o.revealedAt && h('p', { className: 'muted small' }, `Buyer opened the login ${when(o.revealedAt)}`),
       h('div', { className: 'row' }, buttons(o)))),
   ];
@@ -278,15 +283,45 @@ async function layout() {
   ];
 }
 
+const COPIES = { play: 'Play Store copy', direct: 'File you share (APK)', ios: 'iPhone' };
+
 async function payments() {
-  const { value: v } = await api('GET', '/settings/payments');
-  for (const p of meta.providers) v.providers[p.id] ??= { enabled: false, weight: 50 };
+  const [{ value: v }, { prices: onSale }] = await Promise.all([api('GET', '/settings/payments'), api('GET', '/sale-prices')]);
+  for (const p of meta.providers) { v.providers[p.id] ??= { enabled: false, weight: 50 }; v.providers[p.id].channels ??= [...p.where]; }
+  const whole = (e) => (e.target.value === '' ? null : Math.round(Number(e.target.value)));
+  const outside = () => meta.providers.some((p) => p.kind !== 'store' && v.providers[p.id].enabled && v.providers[p.id].channels.includes('play'));
+  const warn = h('p', { className: 'err', hidden: !outside() }, 'Google removes Play Store apps that take other payments for digital goods, unless your account has joined its programme for other billing systems in India. Tick this only after you have.');
+  const missing = h('p', { className: 'err small' }), ids = h('p', { className: 'muted small' });
+  const list = h('textarea', { rows: 4, value: v.play.prices.join('\n'), placeholder: '3499\n11199', oninput: () => read() });
+  const read = () => {
+    v.play.prices = [...new Set(list.value.split(/[\s,₹]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    const gap = onSale.filter((n) => !v.play.prices.includes(n));
+    missing.textContent = gap.length ? `Not on this list, so not sold through Google Play: ${gap.map(rupees).join(', ')}` : '';
+    ids.textContent = v.play.prices.length ? `Products to create in Play Console: ${v.play.prices.map((n) => v.play.prefix + n).join(', ')}` : '';
+  };
+  read();
+  const method = (p) => {
+    const m = v.providers[p.id];
+    return h('div', { className: 'card stack' },
+      h('div', { className: 'row' }, h('div', { className: 'grow' }, check(p.label, m.enabled, (e) => { m.enabled = e.target.checked; warn.hidden = !outside(); })),
+        p.pretend && h('span', { className: 'tag wait' }, 'Pretend store'), !p.available && h('span', { className: 'err small' }, 'Not set up, so no buyer will get it')),
+      h('div', { className: 'row' }, h('span', { className: 'muted small' }, 'Accept it in'), Object.entries(COPIES).map(([k, name]) => (!p.only || p.only.includes(k)) && check(name, m.channels.includes(k), (e) => { m.channels = Object.keys(COPIES).filter((x) => (x === k ? e.target.checked : m.channels.includes(x))); warn.hidden = !outside(); }))),
+      h('div', { className: 'row' },
+        field('Share', h('input', { type: 'number', min: 0, max: 100, required: true, value: m.weight, oninput: (e) => (m.weight = whole(e) ?? 0) })),
+        field('From price (₹)', h('input', { type: 'number', min: 1, placeholder: 'Any', value: m.min ?? '', oninput: (e) => (m.min = whole(e)) })),
+        field('Up to price (₹)', h('input', { type: 'number', min: 1, placeholder: 'Any', value: m.max ?? '', oninput: (e) => (m.max = whole(e)) }))));
+  };
   return h('form', { onsubmit: act(async () => { await api('PUT', '/settings/payments', { value: v }); meta = undefined; toast('Payments saved'); render(); }) },
     h('div', { className: 'top' }, h('h1', {}, 'Payments')),
-    h('div', { className: 'card stack' }, h('h2', {}, 'Methods and A/B split'), h('p', { className: 'muted' }, 'Each buyer sees one method. A higher share sends more new buyers to it. Turning a method off applies at once to new orders.'),
-      meta.providers.map((p) => h('div', { className: 'row' }, h('div', { className: 'grow' }, check(p.label, v.providers[p.id].enabled, (e) => (v.providers[p.id].enabled = e.target.checked)), !p.available && h('span', { className: 'err small' }, 'Not set up, so no buyer will get it')),
-        field('Share', h('input', { type: 'number', min: 0, max: 100, required: true, value: v.providers[p.id].weight, oninput: (e) => (v.providers[p.id].weight = Math.round(Number(e.target.value))) })))),
-      field('Test name', h('input', { required: true, maxLength: 40, value: v.experiment, oninput: (e) => (v.experiment = e.target.value) }), 'Change this to start a new test. Everyone is then split again.')),
+    h('p', { className: 'muted' }, 'Choose what each copy of the app accepts. When several fit, each buyer sees one, and a higher share sends more new buyers to it. Changes apply at once to new orders.'),
+    warn, meta.providers.map(method),
+    h('div', { className: 'card stack' }, field('Test name', h('input', { required: true, maxLength: 40, value: v.experiment, oninput: (e) => (v.experiment = e.target.value) }), 'Change this to start a new test. Everyone is then split again.')),
+    h('div', { className: 'card stack' }, h('h2', {}, 'Google Play prices'),
+      h('p', { className: 'muted' }, 'Google keeps the prices, so each price needs its own one-time product in Play Console. Create the product there first, with the same price in rupees, then list the price here.'),
+      field('Prices, one per line', list), missing, ids,
+      h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => { list.value = [...new Set([...v.play.prices, ...onSale])].sort((a, b) => a - b).join('\n'); read(); } }, 'Add prices on sale now')),
+      field('Product name starts with', h('input', { required: true, maxLength: 31, value: v.play.prefix, oninput: (e) => { v.play.prefix = e.target.value.trim(); read(); } })),
+      check('Accept test purchases from Play testers. They pay nothing and still get the login.', v.play.testPurchases, (e) => (v.play.testPurchases = e.target.checked))),
     h('div', { className: 'card stack' }, h('h2', {}, 'UPI details'),
       field('UPI ID', h('input', { placeholder: 'name@bank', value: v.upi.vpa, oninput: (e) => (v.upi.vpa = e.target.value.trim()) }), 'Buyers send money here. Check every letter.'),
       field('Name on the UPI account', h('input', { maxLength: 60, value: v.upi.payeeName, oninput: (e) => (v.upi.payeeName = e.target.value) })),
@@ -323,10 +358,32 @@ async function general() {
       field('Bottom bar', h('div', { className: 'row' }, ['events', 'saved', 'orders'].map((t) => check({ events: 'Tournaments', saved: 'Saved', orders: 'Orders' }[t], v.tabs.includes(t), (e) => { v.tabs = ['home', 'browse', ...['events', 'saved', 'orders'].filter((x) => (x === t ? e.target.checked : v.tabs.includes(x)))]; }))), 'Home and Browse are always there.'),
       field('Support link', h('input', { type: 'url', placeholder: 'https://wa.me/91…', value: v.supportUrl, oninput: (e) => (v.supportUrl = e.target.value.trim()) }), 'Opens from Help in the app.'),
       n('handoverHours', 'Hours to send a login after payment', 'Buyers see this promise at checkout.', 168),
-      n('minAppVersion', 'Oldest app version allowed', 'Older versions are asked to update.'),
       field('Login types', h('textarea', { required: true, value: v.loginTypes.join('\n'), oninput: (e) => (v.loginTypes = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }), 'One per line'),
       check('Show ad spaces', v.adsEnabled, (e) => (v.adsEnabled = e.target.checked))),
     h('div', { className: 'bar' }, h('button', { className: 'go' }, 'Save settings')));
+}
+
+async function updates() {
+  const { value: v } = await api('GET', '/settings/update');
+  const n = (c, k, label, hint) => field(label, h('input', { type: 'number', min: 0, required: true, value: v[c][k], oninput: (e) => (v[c][k] = Math.round(Number(e.target.value))) }), hint);
+  const file = h('p', {}), pick = h('input', { type: 'file', accept: '.apk' });
+  const show = () => file.replaceChildren(v.direct.file ? `Version ${v.direct.latest}, ${(v.direct.size / 1048576).toFixed(1)} MB` : 'No file yet');
+  const name = h('input', { maxLength: 20, value: v.name, placeholder: '1.2.0', oninput: (e) => (v.name = e.target.value) });
+  show();
+  pick.addEventListener('change', act(async () => {
+    if (!pick.files[0]) return;
+    toast('Uploading…');
+    const form = new FormData(); form.append('file', pick.files[0]);
+    const { name: label, ...f } = await api('POST', '/app-file', form);
+    v.direct = { ...v.direct, ...f }; v.name = label || v.name; name.value = v.name; show(); toast('Uploaded. Save to offer it.');
+  }));
+  return h('form', { onsubmit: act(async () => { await api('PUT', '/settings/update', { value: v }); toast('Saved'); render(); }) },
+    h('div', { className: 'top' }, h('h1', {}, 'App updates')),
+    h('p', { className: 'muted' }, 'People on an older version see the update inside the app. Below the oldest version allowed, the app opens on the update page. Orders and logins stay open to them.'),
+    h('div', { className: 'card stack' }, h('h2', {}, 'What is new'), field('Version name', name), field('Notes', h('textarea', { maxLength: 600, value: v.notes, oninput: (e) => (v.notes = e.target.value) }), 'One change per line. Shown in the app.')),
+    h('div', { className: 'card stack' }, h('h2', {}, 'File you share (APK)'), file, field('Upload a new file', pick, 'It must be signed with the same key as the installed app, or phones refuse it.'), n('direct', 'min', 'Oldest version allowed', '0 lets every version in. This is the version code, such as 6.')),
+    h('div', { className: 'card stack' }, h('h2', {}, 'Play Store copy'), n('play', 'latest', 'Newest version on Google Play', 'Enter it after Google has published it. Phones get it from Google Play.'), n('play', 'min', 'Oldest version allowed')),
+    h('div', { className: 'bar' }, h('button', { className: 'go' }, 'Save')));
 }
 
 addEventListener('hashchange', render);

@@ -1,7 +1,7 @@
-import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { Config } from '../config.js';
+import { GoogleAuth, type ServiceAccount } from '../google-auth.js';
 
 export type ChannelId = 'push' | 'email' | 'sms' | 'whatsapp';
 export interface Outgoing { target: string; type: string; title: string; body: string; link: string | null }
@@ -23,25 +23,16 @@ async function post(url: string, headers: Record<string, string>, body: unknown)
 /** Firebase Cloud Messaging HTTP v1. Turns on once FCM_SERVICE_ACCOUNT points at the service account JSON. */
 class Push implements Channel {
   readonly id = 'push';
-  private account?: { project_id: string; client_email: string; private_key: string };
-  private access?: { token: string; until: number };
-  constructor(file?: string) { if (file) this.account = JSON.parse(readFileSync(file, 'utf8')); }
-  configured() { return !!this.account; }
-  private async bearer() {
-    if (this.access && this.access.until > Date.now()) return this.access.token;
-    const a = this.account!;
-    const now = Math.floor(Date.now() / 1000);
-    const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-    const head = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iss: a.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
-    const assertion = `${head}.${createSign('RSA-SHA256').update(head).sign(a.private_key, 'base64url')}`;
-    const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }), signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`FCM auth ${res.status}`);
-    const j = (await res.json()) as { access_token: string; expires_in: number };
-    this.access = { token: j.access_token, until: Date.now() + (j.expires_in - 60) * 1000 };
-    return j.access_token;
+  private account?: ServiceAccount;
+  private auth?: GoogleAuth;
+  constructor(file?: string) {
+    if (!file) return;
+    this.account = JSON.parse(readFileSync(file, 'utf8')) as ServiceAccount;
+    this.auth = new GoogleAuth(this.account, 'https://www.googleapis.com/auth/firebase.messaging');
   }
+  configured() { return !!this.account; }
   async send(m: Outgoing) {
-    const r = await post(`https://fcm.googleapis.com/v1/projects/${this.account!.project_id}/messages:send`, { authorization: `Bearer ${await this.bearer()}` }, {
+    const r = await post(`https://fcm.googleapis.com/v1/projects/${this.account!.project_id}/messages:send`, { authorization: `Bearer ${await this.auth!.bearer()}` }, {
       message: { token: m.target, notification: { title: m.title, body: m.body }, data: { type: m.type, link: m.link ?? '' }, android: { priority: 'HIGH' } },
     });
     if (r.status === 404 || r.text.includes('UNREGISTERED')) throw new GoneError('Device token expired');

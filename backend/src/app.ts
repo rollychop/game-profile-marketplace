@@ -3,6 +3,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError } from 'fastify';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
@@ -18,13 +19,21 @@ import { Notifications } from './notifications/service.js';
 import { Orders } from './orders.js';
 import { FakeGateway } from './payments/fake.js';
 import { Payments } from './payments/registry.js';
+import { PlayBilling } from './payments/play.js';
+import { GooglePlay, PretendStore, type StoreApi } from './payments/play-api.js';
 import { UpiManual } from './payments/upi.js';
 import { adminRoutes } from './routes/admin.js';
 import { fakeGatewayRoutes } from './routes/fake-gateway.js';
 import { publicRoutes } from './routes/public.js';
 import { Settings } from './settings.js';
+import { StoreDesk } from './store-desk.js';
 
-export function buildServices(cfg: Config, channels: Channel[] = buildChannels(cfg)) {
+function storeApi(cfg: Config): StoreApi | null {
+  const key = cfg.env.PLAY_SERVICE_ACCOUNT;
+  return key ? new GooglePlay(JSON.parse(readFileSync(key, 'utf8')), cfg.appId) : cfg.production ? null : new PretendStore();
+}
+
+export function buildServices(cfg: Config, channels: Channel[] = buildChannels(cfg), store: StoreApi | null = storeApi(cfg)) {
   const db = openDb(cfg.dbPath);
   const settings = new Settings(db);
   const mediaUrl = (id: string, size: 'thumb' | 'full') => `${cfg.publicUrl}/media/${id}-${size}.webp`;
@@ -33,11 +42,13 @@ export function buildServices(cfg: Config, channels: Channel[] = buildChannels(c
   const notifications = new Notifications(db, settings, channels);
   // Register a real gateway here. Everything else, including the A/B split and the CMS, picks it up.
   const fake = new FakeGateway(cfg);
-  const payments = new Payments(db, settings, [fake, new UpiManual(settings)]);
+  const play = new PlayBilling(cfg, settings, store);
+  const payments = new Payments(db, settings, [fake, new UpiManual(settings), play]);
   const auth = new Auth(db, cfg, notifications);
   const events = new Events(db, games, notifications, mediaUrl);
   const orders = new Orders(db, cfg, settings, listings, payments, notifications);
-  return { cfg, db, settings, mediaUrl, games, events, listings, notifications, payments, auth, orders, fake };
+  const desk = new StoreDesk(db, orders, play, settings, cfg.production);
+  return { cfg, db, settings, mediaUrl, games, events, listings, notifications, payments, auth, orders, desk, fake };
 }
 export type Services = ReturnType<typeof buildServices>;
 
@@ -73,6 +84,7 @@ export async function buildApp(s: Services, opts: { logger?: boolean } = {}) {
   await app.register(multipart, { limits: { fileSize: 12 * 1024 * 1024, files: 1 } });
 
   await app.register(fastifyStatic, { root: join(s.cfg.dataDir, 'media'), prefix: '/media/', maxAge: '365d', immutable: true });
+  await app.register(fastifyStatic, { root: join(s.cfg.dataDir, 'downloads'), prefix: '/downloads/', decorateReply: false, maxAge: '365d', immutable: true, setHeaders: (res) => res.header('content-type', 'application/vnd.android.package-archive') });
   await app.register(fastifyStatic, {
     root: fileURLToPath(new URL('../admin', import.meta.url)), prefix: '/admin/', decorateReply: false, redirect: true,
     setHeaders: (res) => res.header('content-security-policy', "default-src 'self'; img-src 'self' https: blob: data:; style-src 'self'; frame-ancestors 'none'"),

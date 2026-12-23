@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, buildServices, type Services } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { listingInput } from '../src/listings.js';
+import type { StoreApi, StoreMoney, StorePurchase } from '../src/payments/play-api.js';
+import { readApk } from '../src/apk.js';
 import type { Channel, Outgoing } from '../src/notifications/channels.js';
 
 let s: Services, app: FastifyInstance, sent: Outgoing[], pushFails: boolean;
@@ -226,19 +228,20 @@ describe('review fixes', () => {
   });
 });
 
+const HERE = { channel: 'direct' as const, amount: 4499 };
 describe('A/B split', () => {
   it('is sticky, follows weights and respects the kill switch', () => {
     const set = (f: number, u: number, on = true) => s.settings.set('payments', { experiment: 'x', providers: { fake: { enabled: on, weight: f }, upi_manual: { enabled: true, weight: u } }, upi: { payeeName: 'T', vpa: 'test@example', reviewHours: 2 } });
     set(80, 20);
-    const picks = Array.from({ length: 1000 }, (_, i) => s.payments.assign(`u${i}`).provider.id);
+    const picks = Array.from({ length: 1000 }, (_, i) => s.payments.assign(`u${i}`, HERE).provider.id);
     const fake = picks.filter((p) => p === 'fake').length;
     expect(fake).toBeGreaterThan(740); expect(fake).toBeLessThan(860);
     set(1, 99);
-    expect(picks.every((p, i) => s.payments.assign(`u${i}`).provider.id === p)).toBe(true);
+    expect(picks.every((p, i) => s.payments.assign(`u${i}`, HERE).provider.id === p)).toBe(true);
     set(80, 20, false);
-    expect(s.payments.assign(`u${picks.indexOf('fake')}`).provider.id).toBe('upi_manual');
+    expect(s.payments.assign(`u${picks.indexOf('fake')}`, HERE).provider.id).toBe('upi_manual');
     set(80, 20);
-    expect(s.payments.assign(`u${picks.indexOf('fake')}`).provider.id).toBe('fake');
+    expect(s.payments.assign(`u${picks.indexOf('fake')}`, HERE).provider.id).toBe('fake');
   });
 });
 
@@ -476,5 +479,154 @@ describe('second review', () => {
     expect(o.expiresIn).toBeGreaterThan(9 * 60_000); expect(o.expiresIn).toBeLessThanOrEqual(10 * 60_000);
     await gateway(o);
     expect(J(await app.inject({ url: `/v1/orders/${o.id}`, headers: a })).expiresIn).toBeNull();
+  });
+});
+
+/** Google with the answers a test wants. */
+class Till implements StoreApi {
+  readonly pretend = false;
+  bought = new Map<string, StorePurchase>(); price = new Map<string, StoreMoney>();
+  consumed: string[] = []; refunds: string[] = []; voids: string[] = []; down = false;
+  private up() { if (this.down) throw new Error('down'); }
+  async purchase(t: string) { this.up(); return this.bought.get(t) ?? null; }
+  async money(id: string) { this.up(); return this.price.get(id)!; }
+  async consume(_p: string, t: string) { this.up(); this.consumed.push(t); }
+  async refund(id: string) { this.up(); this.refunds.push(id); }
+  async voided() { this.up(); return this.voids; }
+}
+describe('Google Play', () => {
+  let till: Till, me: Record<string, string>;
+  const PLAY = { 'x-app': 'play/9' };
+  const T = (n: string) => `token-of-google-${n}`;
+  const settings = (over: Record<string, unknown> = {}) => s.settings.set('payments', { ...s.settings.get('payments'), providers: { play: { enabled: true, weight: 1 }, upi_manual: { enabled: true, weight: 1 } }, upi: { payeeName: 'T', vpa: 'test@example', reviewHours: 2 }, play: { prefix: 'profile_', prices: [4499], testPurchases: false }, ...over });
+  const sell = (o: any, token: string, over: Partial<StorePurchase> = {}, money: Partial<StoreMoney> = {}) => {
+    const orderId = `GPA-${token}`;
+    till.bought.set(T(token), { state: 'paid', productId: o.payment.productId, quantity: 1, accountId: o.payment.accountId, profileId: o.payment.profileId, orderId, test: false, ...over });
+    till.price.set(orderId, { currency: 'INR', paid: 449900, listed: 449900, tax: 0, refunded: false, ...money });
+  };
+  const claim = (o: any, token: string, who = me) => app.inject({ method: 'POST', url: `/v1/orders/${o.id}/play`, headers: { ...who, ...PLAY }, payload: { token: T(token) } });
+  const later = () => s.desk.work(Date.now() + 86_400_000);
+  const row = (id: string) => s.db.prepare("SELECT * FROM payments WHERE order_id = ? ORDER BY rowid").all(id) as any[];
+
+  beforeEach(async () => {
+    till = new Till();
+    s = buildServices(loadConfig({ NODE_ENV: 'development', DATA_DIR: mkdtempSync(join(tmpdir(), 'profiles-')), DB_PATH: ':memory:' }), [], till);
+    s.games.save(GAME, true); settings(); app = await buildApp(s); me = await signIn('play@example.com');
+  });
+  const order = async (id = listing()) => J(await buy({ ...me, ...PLAY }, id));
+
+  it('sells once, however often the phone repeats itself', async () => {
+    const o = await order();
+    expect(o.payment).toMatchObject({ type: 'play', productId: 'profile_4499', profileId: o.id, amount: 4499, test: false });
+    sell(o, 'a');
+    const all = await Promise.all([claim(o, 'a'), claim(o, 'a'), later()]);
+    expect(all.slice(0, 2).map((r: any) => J(r).status)).toEqual(['paid', 'paid']);
+    expect(() => s.orders.deliver(o.id, { loginType: 'Email', username: 'u', password: 'p', notes: '' })).toThrow(/not confirmed/);
+    await later(); await later();
+    expect(till.consumed).toEqual([T('a')]);
+    s.orders.deliver(o.id, { loginType: 'Email', username: 'u', password: 'p', notes: '' });
+    expect(status(o.id)).toBe('ready');
+  });
+  it('refuses a purchase that belongs to another order, buyer or product', async () => {
+    const o = await order();
+    sell(o, 'a', { profileId: 'x' }); sell(o, 'b', { accountId: 'x' }); sell(o, 'c', { productId: 'profile_1' }); sell(o, 'd', { quantity: 2 });
+    for (const t of ['a', 'b', 'c', 'd', 'never']) expect(code(await claim(o, t))).toBe('bad_purchase');
+    expect(status(o.id)).toBe('reserved');
+  });
+  it('sends money back when the price was wrong, but not for Google coupons or tax on top', async () => {
+    const wrong = await order(); sell(wrong, 'a', {}, { listed: 44900, paid: 44900 });
+    expect(J(await claim(wrong, 'a')).status).toBe('refund_due');
+    await later(); expect(till.refunds).toEqual(['GPA-a']); expect(status(wrong.id)).toBe('refunded');
+    const coupon = await order(); sell(coupon, 'b', {}, { paid: 440000 }); expect(J(await claim(coupon, 'b')).status).toBe('paid');
+    await later();
+    const tax = await order(listing()); sell(tax, 'c', {}, { listed: 381271, tax: 68629 }); expect(J(await claim(tax, 'c')).status).toBe('paid');
+    await later();
+    const dollars = await order(listing()); sell(dollars, 'd', {}, { currency: 'USD' }); expect(J(await claim(dollars, 'd')).status).toBe('refund_due');
+  });
+  it('waits for slow money, keeps the hold, and never asks to pay twice', async () => {
+    const o = await order(); sell(o, 'a', { state: 'pending' });
+    const v = J(await claim(o, 'a'));
+    expect(v).toMatchObject({ status: 'reserved', paying: true }); expect(v.expiresIn).toBeGreaterThan(60 * 60_000);
+    expect(code(await app.inject({ method: 'POST', url: `/v1/orders/${o.id}/cancel`, headers: me }))).toBe('paying');
+    sell(o, 'a'); await later();
+    expect(status(o.id)).toBe('paid');
+  });
+  it('honours slow money after the hold when the profile is free, and returns it when not', async () => {
+    const id = listing(), o = await order(id); sell(o, 'a', { state: 'pending' }); await claim(o, 'a');
+    s.orders.expireDue(Date.now() + 80 * 60_000); expect(status(o.id)).toBe('expired');
+    const other = await signIn('b@example.com'), o2 = J(await buy({ ...other, ...PLAY }, id));
+    sell(o2, 'b'); await claim(o2, 'b', other);
+    sell(o, 'a'); await later(); await later();
+    expect([status(o.id), status(o2.id)]).toEqual(['refunded', 'paid']); expect(till.refunds).toEqual(['GPA-a']);
+  });
+  it('lets the buyer try again after a failed payment, and refunds a second payment by itself', async () => {
+    const o = await order(); sell(o, 'a', { state: 'cancelled' });
+    expect(J(await claim(o, 'a'))).toMatchObject({ status: 'reserved', paying: false });
+    sell(o, 'b'); await claim(o, 'b'); sell(o, 'c'); await claim(o, 'c');
+    await later(); await later();
+    expect(status(o.id)).toBe('paid'); expect(till.refunds).toEqual(['GPA-c']); expect(row(o.id).map((r) => r.status)).toEqual(['failed', 'paid', 'refunded']);
+  });
+  it('keeps the token when Google goes down half way', async () => {
+    const o = await order(); sell(o, 'a');
+    const money = till.money.bind(till); till.money = async () => { throw new Error('down'); };
+    expect(code(await claim(o, 'a'))).toBe('store_down');
+    expect(J(await app.inject({ url: `/v1/orders/${o.id}`, headers: me })).paying).toBe(true);
+    till.money = money; await later(); expect(status(o.id)).toBe('paid');
+  });
+  it('keeps trying to confirm and to refund, and never loses the refund', async () => {
+    const o = await order(); sell(o, 'a'); await claim(o, 'a');
+    till.down = true; for (let i = 0; i < 4; i++) await s.desk.work(Date.now() + 86_400_000 * (i + 1)).catch(() => {});
+    expect((s.orders.adminList() as any)[0].store).toMatchObject({ stuck: true, task: 'consume' });
+    s.orders.refund(o.id, 'We could not send it.', true);
+    expect(() => s.orders.refunded(o.id)).toThrow(/by itself/);
+    till.down = false; await later(); expect(status(o.id)).toBe('refunded'); expect(till.consumed).toEqual([]);
+  });
+  it('notices when Google returned the money without us', async () => {
+    const id = listing(), o = await order(id); sell(o, 'a'); await claim(o, 'a'); await later();
+    s.orders.deliver(o.id, { loginType: 'Email', username: 'u', password: 'p', notes: '' });
+    till.voids = [T('a')]; await s.desk.work(Date.now() + 2 * 86_400_000);
+    expect(status(o.id)).toBe('refunded'); expect(till.refunds).toEqual([]);
+    expect((s.db.prepare('SELECT status FROM listings WHERE id = ?').get(id) as any).status).toBe('archived');
+  });
+  it('records the payment even when someone else is signed in', async () => {
+    const o = await order(); sell(o, 'a');
+    expect(J(await claim(o, 'a', await signIn('friend@example.com')))).toEqual({ ok: true }); expect(status(o.id)).toBe('paid');
+  });
+  it('refuses test purchases in production until they are switched on', async () => {
+    s.cfg.production = true; const o = await order(); sell(o, 'a', { test: true, orderId: null });
+    (s.desk as any).production = true; expect(J(await claim(o, 'a')).status).toBe('reserved');
+    settings({ play: { prefix: 'profile_', prices: [4499], testPurchases: true } }); sell(o, 'b', { test: true, orderId: null }); expect(J(await claim(o, 'b')).status).toBe('paid');
+  });
+
+  it('gives each copy of the app only its own ways to pay', async () => {
+    const id = listing(); let o = J(await buy(me, id)); expect(o.payment.type).toBe('upi_qr');
+    o = J(await buy({ ...me, ...PLAY }, id)); expect(o.payment.type).toBe('play');
+    s.orders.cancel(o.id, (s.db.prepare('SELECT id FROM users').get() as any).id);
+    const odd = listing({ price: 5000 }); expect(code(await buy({ ...me, ...PLAY }, odd, 5000))).toBe('no_method');
+    settings({ providers: { play: { enabled: true, weight: 1, channels: ['play', 'direct'] }, upi_manual: { enabled: true, weight: 1, channels: ['play'], max: 4000 } } });
+    expect(code(await buy(me, id))).toBe('no_method');
+    expect(J(await buy({ ...me, ...PLAY }, id)).payment.type).toBe('play');
+  });
+  it('works with payment settings saved before Google Play existed', async () => {
+    s.db.prepare("INSERT INTO settings VALUES ('payments', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ experiment: 'x', providers: { upi_manual: { enabled: true, weight: 1 } }, upi: { payeeName: 'T', vpa: 'test@example', reviewHours: 2 } }));
+    expect(J(await buy(me, listing())).payment.type).toBe('upi_qr');
+    expect(code(await buy({ ...me, ...PLAY }, listing()))).toBeTruthy();
+  });
+});
+
+describe('app updates', () => {
+  const config = async (as: string) => J(await app.inject({ url: '/v1/config', headers: as ? { 'x-app': as } : {} }));
+  it('tells each copy about its own newest version, and locks nobody out without one', async () => {
+    expect(await config('direct/5')).toMatchObject({ minAppVersion: 1, update: null });
+    s.settings.set('update', { name: '1.2', notes: 'Faster.', play: { latest: 7, min: 6 }, direct: { latest: 9, min: 8, file: `app-9-${'a'.repeat(12)}.apk`, size: 10, sha256: 'b'.repeat(64) } });
+    expect(await config('play/5')).toMatchObject({ minAppVersion: 6, update: { version: 7, name: '1.2', notes: 'Faster.' } });
+    expect((await config('play/5')).update.url).toBeUndefined();
+    expect((await config('')).update).toMatchObject({ version: 9, size: 10, url: expect.stringContaining('/downloads/app-9-') });
+    expect((await config('ios/1')).update).toBeNull();
+    expect(code(await buy(await signIn('u@example.com'), listing()))).toBe('update');
+    expect(() => s.settings.set('update', { name: '', notes: '', play: { latest: 1, min: 2 }, direct: { latest: 0, min: 0, file: null, size: 0, sha256: '' } })).toThrow();
+  });
+  it('refuses files that are not our app', () => {
+    for (const junk of [Buffer.from('hello'), Buffer.alloc(5000), Buffer.from('PK\x05\x06'.padEnd(40, '\0'), 'latin1')]) expect(() => readApk(junk)).toThrow(/not an Android app/);
   });
 });

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
 import { decrypt, encrypt } from './crypto.js';
+import type { AppChannel } from './client.js';
 import type { DB } from './db.js';
 import { ApiError, notFound } from './errors.js';
 import type { Listings } from './listings.js';
@@ -29,7 +30,7 @@ const NEXT: Record<Status, Status[]> = {
 const HOLDS = new Set<Status>(['reserved', 'submitted', 'paid', 'ready', 'completed', 'disputed']);
 const LATE_UTR_WINDOW = 24 * 3_600_000;
 
-interface Order {
+export interface Order {
   id: string; code: string; user_id: string; listing_id: number; amount: number; status: Status; holds: number; provider: string;
   experiment: string; variant: string; paid_at: number | null; note: string; rejections: number; expires_at: number | null; credentials: string | null; revealed_at: number | null; created_at: number; updated_at: number;
 }
@@ -41,20 +42,21 @@ const isUnique = (e: unknown, on: string) => (e as { code?: string }).code === '
 export class Orders {
   constructor(private db: DB, private cfg: Config, private settings: Settings, private listings: Listings, private payments: Payments, private notifications: Notifications) {}
 
-  private byId(id: string): Order {
+  byId(id: string): Order {
     const o = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as Order | undefined;
     if (!o) throw notFound('Order');
     return o;
   }
+  isMine(id: string, userId: string) { return this.byId(id).user_id === userId; }
   private own(id: string, userId: string): Order {
     const o = this.byId(id);
     if (o.user_id !== userId) throw notFound('Order');
     return o;
   }
   private findPayment(orderId: string) {
-    return this.db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC, rowid DESC').get(orderId) as Payment | undefined;
+    return this.db.prepare("SELECT * FROM payments WHERE order_id = ? AND status <> 'extra' ORDER BY status IN ('paid','refunded') DESC, status = 'pending' DESC, created_at DESC, rowid DESC").get(orderId) as Payment | undefined;
   }
-  private payment(orderId: string): Payment {
+  payment(orderId: string): Payment {
     const p = this.findPayment(orderId);
     if (!p) throw new ApiError(409, 'no_payment', 'No payment was ever started for this order.');
     return p;
@@ -79,7 +81,7 @@ export class Orders {
   }
 
   /** Every status change goes through here. Call it inside a transaction. */
-  private move(o: Order, to: Status, actor: string, note = '', extra: { expiresAt?: number | null; holds?: boolean } = {}) {
+  move(o: Order, to: Status, actor: string, note = '', extra: { expiresAt?: number | null; holds?: boolean } = {}) {
     if (!NEXT[o.status].includes(to)) throw new ApiError(409, 'bad_state', `This order is ${o.status.replace('_', ' ')}, so that is not possible.`);
     const now = Date.now();
     const holds = extra.holds ?? HOLDS.has(to);
@@ -92,23 +94,37 @@ export class Orders {
     }
     Object.assign(o, { status: to, holds: holds ? 1 : 0, note, expires_at: extra.expiresAt ?? null });
   }
-  private tell(o: Order, type: string, vars: Record<string, string> = {}) {
+  tell(o: Order, type: string, vars: Record<string, string> = {}) {
     this.notifications.notify(o.user_id, type, { order: o.code, ...vars }, `order/${o.id}`);
+  }
+
+  private isStore(o: Order) { return this.payments.get(o.provider).kind === 'store'; }
+  /** The store has a payment for this order that is not decided yet. */
+  private paying(orderId: string) { return !!this.db.prepare("SELECT 1 FROM payments WHERE order_id = ? AND status = 'pending' AND token IS NOT NULL").get(orderId); }
+  /** Google sells one price once until we confirm it, so the same buyer has to wait for the last one. */
+  private storeBusy(userId: string, amount: number) {
+    return !!this.db.prepare("SELECT 1 FROM payments p JOIN orders o ON o.id = p.order_id WHERE o.user_id = ? AND p.amount = ? AND p.task IS NOT NULL").get(userId, amount);
   }
 
   private openOrder(userId: string, except = '') {
     return this.db.prepare("SELECT * FROM orders WHERE user_id = ? AND id <> ? AND (status = 'reserved' OR (status = 'submitted' AND holds = 1))").get(userId, except) as Order | undefined;
   }
 
-  async create(userId: string, input: { listingId: number; expectedPrice: number }) {
+  async create(userId: string, input: { listingId: number; expectedPrice: number }, channel: AppChannel = 'direct') {
     this.expireDue();
-    const open = this.openOrder(userId);
+    let open = this.openOrder(userId);
+    // Made in another copy of the app, with a way to pay that this copy may not use.
+    if (open?.listing_id === input.listingId && open.status === 'reserved' && !this.paying(open.id) && !this.payments.accepted(this.payments.get(open.provider), channel, open.amount)) {
+      const old = open;
+      this.db.transaction(() => this.move(old, 'cancelled', 'system', 'Started again with another way to pay.'))();
+      open = undefined;
+    }
     if (open?.listing_id === input.listingId) return this.view(open);
     if (open) throw new ApiError(409, 'open_order', open.status === 'submitted' ? 'We are still checking your last payment. You can buy another one after that.' : 'You already have an unpaid order. Pay for it or cancel it first.', { orderId: open.id });
 
     const id = randomUUID();
     const code = `OR-${randomBytes(4).toString('hex').toUpperCase()}`;
-    const { provider, experiment, variant } = this.payments.assign(userId);
+    const { provider, experiment, variant } = this.payments.assign(userId, { channel, amount: input.expectedPrice, storeBusy: this.storeBusy(userId, input.expectedPrice) });
     const now = Date.now();
     const expiresAt = now + provider.holdMinutes * 60_000;
     const amount = this.db.transaction(() => {
@@ -130,7 +146,7 @@ export class Orders {
     })();
 
     try {
-      const { ref, action } = await provider.create({ orderId: id, orderCode: code, amount, expiresAt });
+      const { ref, action } = await provider.create({ orderId: id, orderCode: code, userId, amount, expiresAt });
       this.db.prepare('INSERT INTO payments (id,order_id,provider,ref,amount,status,action,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(randomUUID(), id, provider.id, ref, amount, 'created', JSON.stringify(action), now, now);
     } catch (e) {
@@ -163,14 +179,16 @@ export class Orders {
   }
 
   /** Money is confirmed. It either buys the profile or goes back. */
-  private settle(o: Order, received: number, actor: string) {
+  settle(o: Order, received: number, actor: string) {
     if (received !== o.amount) return this.refundDue(o, actor, `We received ₹${received} instead of ₹${o.amount}, so we are returning it.`);
     if (!o.holds && !this.forSale(o)) return this.refundDue(o, actor, 'Profiles from this game can no longer be bought here, so we are returning your money.');
     if (!this.listingFree(o)) return this.refundDue(o, actor, 'This profile sold before your payment arrived.');
     this.move(o, 'paid', actor);
     this.tell(o, 'order_paid');
   }
-  private refundDue(o: Order, actor: string, reason: string) {
+  refundDue(o: Order, actor: string, reason: string) {
+    // Store money goes back through the store. This takes the place of any thank-you still waiting to be sent there.
+    this.db.prepare("UPDATE payments SET task = 'refund', task_at = ?, tries = 0 WHERE order_id = ? AND status = 'paid' AND token IS NOT NULL").run(Date.now(), o.id);
     this.move(o, 'refund_due', actor, reason);
     this.tell(o, 'refund_due', { reason });
   }
@@ -210,6 +228,7 @@ export class Orders {
   cancel(id: string, userId: string) {
     const o = this.own(id, userId);
     if (o.status !== 'reserved') throw new ApiError(409, 'bad_state', 'This order can no longer be cancelled here. Please contact support.');
+    if (this.paying(o.id)) throw new ApiError(409, 'paying', 'Google Play is still working on your payment. Wait for its answer first.');
     this.db.transaction(() => this.move(o, 'cancelled', 'buyer', 'You cancelled this order.'))();
     return this.view(o);
   }
@@ -256,6 +275,8 @@ export class Orders {
       expiresIn: o.expires_at === null ? null : Math.max(0, o.expires_at - Date.now()),
       listing: this.listings.cardById(o.listing_id),
       canSubmitUtr: manual && !!p && (o.status === 'reserved' || this.lateUtrOk(o)),
+      /** Do not pay again: the store is still deciding. */
+      paying: ['reserved', 'expired', 'cancelled'].includes(o.status) && this.paying(o.id),
       payment: p && o.status === 'reserved' ? (JSON.parse(p.action) as PaymentAction) : null,
       utrLast4: p?.utr ? p.utr.slice(-4) : null,
       handoverHours: this.settings.get('general').handoverHours,
@@ -273,8 +294,13 @@ export class Orders {
       const p = this.findPayment(o.id);
       const utr = p?.utr ?? null;
       const reused = utr ? (this.db.prepare('SELECT count(*) n FROM payments WHERE utr = ? AND order_id <> ?').get(utr, o.id) as { n: number }).n > 0 : false;
-      return { ...this.view(o), payment: undefined, buyer: o.identifier, received: p?.received ?? null, utr, utrReused: reused, revealedAt: o.revealed_at, canSell: this.canSell(o) };
+      return { ...this.view(o), payment: undefined, buyer: o.identifier, received: p?.received ?? null, utr, utrReused: reused, revealedAt: o.revealed_at, canSell: this.canSell(o), store: this.isStore(o) ? this.storeState(o) : null };
     });
+  }
+
+  private storeState(o: Order) {
+    const p = this.db.prepare("SELECT store_order orderId, test, task, tries, status FROM payments WHERE order_id = ? AND token IS NOT NULL ORDER BY status IN ('paid','refunded') DESC, created_at DESC").get(o.id) as { orderId: string | null; test: number; task: string | null; tries: number; status: string } | undefined;
+    return p ? { ...p, test: !!p.test, stuck: !!p.task && p.task !== 'check' && p.tries >= 3 } : null;
   }
 
   /** `utr` is what the admin was looking at, so an old tab cannot approve a newer claim. */
@@ -294,6 +320,7 @@ export class Orders {
     this.db.transaction(() => {
       const o = this.byId(id);
       if (!['expired', 'cancelled'].includes(o.status)) throw new ApiError(409, 'bad_state', 'This is only for expired or cancelled orders.');
+      if (this.isStore(o)) throw new ApiError(409, 'bad_state', 'Google Play tells us about late payments by itself.');
       this.db.prepare("UPDATE payments SET status='paid', received=?, updated_at=? WHERE id=?").run(received, Date.now(), this.payment(id).id);
       this.settle(o, received, 'admin');
     })();
@@ -321,6 +348,8 @@ export class Orders {
     this.db.transaction(() => {
       const o = this.byId(id);
       if (!['paid', 'ready', 'disputed', 'completed'].includes(o.status)) throw new ApiError(409, 'bad_state', 'Only paid orders can get a login.');
+      // Until Google has our confirmation it may still give the money back by itself.
+      if (this.isStore(o) && this.storeState(o)?.task === 'consume') throw new ApiError(409, 'not_confirmed', 'Google Play has not confirmed this payment yet. Try again in a minute.');
       this.db.prepare('UPDATE orders SET credentials = ? WHERE id = ?').run(encrypt(this.cfg.secret, id, JSON.stringify(c)), id);
       if (o.status !== 'ready') this.move(o, 'ready', 'admin');
       this.tell(o, 'order_ready');
@@ -339,8 +368,10 @@ export class Orders {
   refunded(id: string) {
     this.db.transaction(() => {
       const o = this.byId(id);
+      const store = this.isStore(o) ? this.storeState(o) : null;
+      if (store?.task === 'refund' && !store.stuck) throw new ApiError(409, 'bad_state', 'Google Play is sending this money back by itself. Wait a few minutes.');
       this.move(o, 'refunded', 'admin');
-      this.db.prepare("UPDATE payments SET status='refunded', updated_at=? WHERE id=?").run(Date.now(), this.payment(id).id);
+      this.db.prepare("UPDATE payments SET status='refunded', task=NULL, updated_at=? WHERE id=?").run(Date.now(), this.payment(id).id);
       this.tell(o, 'refunded');
     })();
   }

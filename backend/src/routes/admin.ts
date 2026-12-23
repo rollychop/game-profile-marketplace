@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { readApk } from '../apk.js';
 import type { Services } from '../app.js';
 import { OWNERSHIP } from '../catalog.js';
 import { fillScreen } from '../home.js';
@@ -37,9 +41,24 @@ export async function adminRoutes(app: FastifyInstance, { s }: { s: Services }) 
 
   app.get('/meta', async () => ({
     games: s.games.all(), presets: PRESETS, appName: s.settings.get('general').appName, ownership: OWNERSHIP, loginTypes: s.settings.get('general').loginTypes,
-    providers: s.payments.providers.map((p) => ({ id: p.id, label: p.label, kind: p.kind, available: p.available() })),
+    providers: s.payments.providers.map((p) => ({ id: p.id, label: p.label, kind: p.kind, available: p.available(), where: p.where, only: p.only ?? null, pretend: p.kind === 'store' && !s.cfg.env.PLAY_SERVICE_ACCOUNT })),
     channels: s.notifications.channels.map((c) => ({ id: c.id, configured: c.configured() })),
   }));
+  /** Prices of profiles on sale now, so the Google Play price list can be filled with one click. */
+  app.get('/sale-prices', async () => ({ prices: s.listings.salePrices() }));
+  /** A new version for people who install from a file. It is offered once the App updates page is saved. */
+  app.post('/app-file', async (r) => {
+    const f = await r.file({ limits: { fileSize: 200 * 1024 * 1024 } });
+    if (!f) throw new ApiError(400, 'no_file', 'Choose the app file.');
+    const data = await f.toBuffer();
+    const { appId, version, name } = readApk(data);
+    if (appId !== s.cfg.appId) throw new ApiError(400, 'wrong_app', `This file is ${appId}, not ${s.cfg.appId}.`);
+    const sha256 = createHash('sha256').update(data).digest('hex');
+    const file = `app-${version}-${sha256.slice(0, 12)}.apk`;
+    await writeFile(join(s.cfg.dataDir, 'downloads', file), data);
+    audit('app.upload', version, file);
+    return { latest: version, name, file, size: data.length, sha256 };
+  });
   app.get('/stats', async () => s.orders.stats());
 
   app.get('/listings', async (r) => ({ items: s.listings.adminList(z.object({ game: z.string().optional(), status: z.string().optional(), q: z.string().max(60).optional() }).parse(r.query)) }));

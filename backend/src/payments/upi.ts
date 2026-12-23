@@ -9,6 +9,7 @@ export class UpiManual implements PaymentProvider {
   readonly label = 'UPI QR and UTR';
   readonly kind = 'manual';
   readonly holdMinutes = 15;
+  readonly where = ['direct'] as const;
   constructor(private settings: Settings) {}
   available() { return !!this.settings.get('payments').upi.vpa; }
   async create(ctx: PaymentContext) {

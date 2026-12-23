@@ -57,7 +57,19 @@ CREATE INDEX deliveries_due ON deliveries(status, next_at);
 CREATE TABLE audit (id INTEGER PRIMARY KEY, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
 `;
 
-const MIGRATIONS = [SCHEMA];
+/** Purchases made through an app store. `task` is what we still have to ask or tell the store. */
+const STORE = `
+ALTER TABLE payments ADD COLUMN token TEXT;
+ALTER TABLE payments ADD COLUMN store_order TEXT;
+ALTER TABLE payments ADD COLUMN test INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN task TEXT CHECK (task IN ('check','consume','refund'));
+ALTER TABLE payments ADD COLUMN task_at INTEGER;
+ALTER TABLE payments ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX payments_token ON payments(token) WHERE token IS NOT NULL;
+CREATE INDEX payments_task ON payments(task_at) WHERE task IS NOT NULL;
+`;
+
+const MIGRATIONS = [SCHEMA, STORE];
 
 export function openDb(path: string): DB {
   const db = new Database(path);

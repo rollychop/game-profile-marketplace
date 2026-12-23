@@ -7,6 +7,7 @@ const app = await buildApp(services, { logger: true });
 
 const timer = setInterval(() => {
   try { services.orders.expireDue(); } catch (e) { app.log.error(e); }
+  services.desk.work().catch((e) => app.log.error(e));
   services.notifications.drain().catch((e) => app.log.error(e));
 }, 5_000);
 

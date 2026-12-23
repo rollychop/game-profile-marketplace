@@ -9,6 +9,7 @@ export class FakeGateway implements PaymentProvider {
   readonly label = 'Test gateway';
   readonly kind = 'hosted';
   readonly holdMinutes = 10;
+  readonly where = ['direct'] as const;
   constructor(private cfg: Config) {}
   available() { return !this.cfg.production; }
   async create() {

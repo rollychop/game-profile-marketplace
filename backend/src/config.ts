@@ -11,6 +11,8 @@ export interface Config {
   secret: string;
   adminPassword: string;
   trustProxy: number | false;
+  /** The Android application id, for Play purchases and uploaded updates. */
+  appId: string;
   env: NodeJS.ProcessEnv;
 }
 
@@ -19,6 +21,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] 
   const production = env.NODE_ENV !== 'development' && !args.includes('--dev');
   const dataDir = resolve(env.DATA_DIR || './data');
   mkdirSync(join(dataDir, 'media'), { recursive: true });
+  mkdirSync(join(dataDir, 'downloads'), { recursive: true });
   const port = Number(env.PORT || 8080);
 
   let secret = env.APP_SECRET ?? '';
@@ -43,6 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] 
     dbPath: env.DB_PATH || join(dataDir, 'app.db'),
     secret,
     adminPassword,
+    appId: env.APP_ID || 'com.rollychop.profiles',
     trustProxy: Number(env.TRUST_PROXY) || false,
     env,
   };

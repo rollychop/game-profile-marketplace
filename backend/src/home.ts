@@ -1,3 +1,4 @@
+import type { Client } from './client.js';
 import type { Events } from './events.js';
 import type { Listings } from './listings.js';
 import { listingQuery } from './listings.js';
@@ -36,7 +37,17 @@ export function buildHome(settings: Settings, listings: Listings, events: Events
   return { sections: settings.get('home').filter((s) => s.enabled).map(fill).filter((s) => s !== null) };
 }
 
-export function buildConfig(s: Services, install = '') {
+/** What this copy of the app should know about newer versions. Nobody is locked out by a version they cannot get. */
+function updateFor(s: Services, { channel }: Client) {
+  const u = s.settings.get('update');
+  if (channel === 'ios') return { min: 1, update: null };
+  const c = u[channel];
+  const file = channel === 'direct' && u.direct.file ? { url: `${s.cfg.publicUrl}/downloads/${u.direct.file}`, size: u.direct.size, sha256: u.direct.sha256 } : {};
+  return { min: Math.max(1, Math.min(c.min, c.latest)), update: c.latest ? { version: c.latest, name: u.name, notes: u.notes, ...file } : null };
+}
+
+export function buildConfig(s: Services, install = '', client: Client = { channel: 'direct', version: 1 }) {
+  const { min, update } = updateFor(s, client);
   const screens = Object.entries(s.settings.get('screens')).filter(([k, v]) => v.enabled && (k !== 'listing' || inShare(install, k, v.share))).map(([k]) => k);
   const g = s.settings.get('general');
   return {
@@ -45,7 +56,7 @@ export function buildConfig(s: Services, install = '') {
       id, name, ranks, mode,
       filters: fields.filter((f) => f.filter && (f.kind === 'number' || f.kind === 'choice' || f.kind === 'yesno')).map(({ key, label, kind, options }) => ({ key, label, kind, options })),
     })),
-    loginTypes: g.loginTypes, supportUrl: g.supportUrl, handoverHours: g.handoverHours, minAppVersion: g.minAppVersion, adsEnabled: g.adsEnabled,
+    loginTypes: g.loginTypes, supportUrl: g.supportUrl, handoverHours: g.handoverHours, minAppVersion: min, update, adsEnabled: g.adsEnabled,
   };
 }
 
